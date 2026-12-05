@@ -1,0 +1,306 @@
+# Raven Monitor
+
+A HWiNFO-style real-time PC hardware monitor for Windows — live stats,
+specs and graphs in one dark-themed desktop window, with a refreshed
+modern look: softer layered panels, a blue-to-sky gradient accent,
+and gradient-style fills under the charts.
+
+## Features
+
+- **System overview** — CPU model, cores / threads, RAM, GPU name and VRAM,
+  motherboard, OS, disks and uptime.
+- **Live cards** — CPU usage, CPU temperature, CPU clock, RAM used,
+  GPU usage, GPU temperature, GPU VRAM, GPU clock, GPU power, GPU fan
+  speed, disk read / write and network down / up.
+- **Live graphs** — scrolling 60-second line charts for CPU usage,
+  CPU temperature, GPU usage, GPU temperature, RAM usage and FPS,
+  updating every second.
+- **FPS tracking** — Current, Average and 1% Low FPS plus frame time
+  for any game, captured with PresentMon on Windows (see
+  "FPS tracking" below). Shows **N/A** when PresentMon is not
+  installed or no game is being tracked.
+- **Customise what you see** — show or hide any card, chart or the
+  system overview, so the window only shows what you care about
+  (see "Customise what you see" below).
+- **Controls** — refresh rate (1 s / 2 s / 5 s), pause / resume,
+  clear history and dark theme.
+- **CSV logging** — optional per-sample log in `logs/` with a timestamp,
+  e.g. `logs/raven_monitor_20261205_203000.csv`.
+
+## Requirements
+
+- Windows 10 / 11 (works on Linux for CPU / RAM / disk, see below)
+- Python 3.10+
+- A supported GPU for GPU stats — NVIDIA, AMD, or Intel (otherwise
+  GPU cards show **N/A**; see "GPU support" below)
+- No other hardware or accounts needed
+
+## Install on Windows
+
+```powershell
+# 1. Clone the repo (or download it), then open a terminal in the folder
+cd Raven-Monitor
+
+# 2. Create a virtual environment
+python -m venv .venv
+.venv\Scripts\activate
+
+# 3. Install the dependencies
+pip install -r requirements.txt
+
+# 4. Run it
+python main.py
+```
+
+That's it — the app uses only `tkinter` (built into Python),
+`matplotlib` for the charts and `psutil` for the stats. No PyQt,
+no heavy installer.
+
+To run it again later, just repeat steps 2–4
+(`.venv\Scripts\activate`, then `python main.py`).
+
+## Customise what you see
+
+Raven Monitor shows everything by default, but you can hide
+anything you do not need, to reduce clutter.
+
+1. Click **Customise view** near the top of the window. It opens
+   a panel with a checkbox for the system overview, for every
+   live card (CPU usage, CPU temp, CPU clock, RAM, GPU usage,
+   GPU temp, GPU VRAM, GPU clock, GPU power, GPU fan, disk,
+   network, FPS now, Average FPS, 1% Low FPS, Frame time) and
+   for every chart (CPU usage, CPU temperature, GPU usage,
+   GPU temperature, RAM usage, FPS).
+2. Untick anything you want to hide. It disappears immediately —
+   hidden card rows collapse, and the chart grid reflows to the
+   charts that are left, with no empty blank cells.
+3. Click **Show all** (or **Reset view**) to bring everything back.
+
+**Example — FPS and GPU temperature only:** in Customise view,
+untick everything except the **GPU temp** card, the **FPS now**
+card, and the **GPU temperature** and **FPS** charts. The window
+then shows just those two cards and those two charts until you
+change the toggles again.
+
+Your choices are saved automatically to `config.json` in the
+app folder and remembered when you restart the app. `config.json`
+is git-ignored, so your personal view is never committed to the
+repository. Deleting `config.json` — or editing it to something
+invalid — simply resets the app to showing everything; it never
+stops the app from starting.
+
+Hiding a card or chart only hides it from view. Sensors are still
+sampled in the background, and CSV logging still records all
+values, so you can bring a metric back at any time without
+losing its history for that session.
+
+## How the sensors work
+
+| Sensor | How it is read |
+|---|---|
+| CPU usage, clock, RAM, disk, network, uptime | `psutil` |
+| GPU stats (NVIDIA) | `nvidia-smi`, which ships with the NVIDIA driver. No extra software or login needed. |
+| GPU stats (AMD) | `amd-smi` (newer AMD GPUs / ROCm 7+), or the older `rocm-smi` on Linux. LibreHardwareMonitor over WMI on Windows is a fallback. |
+| GPU stats (Intel Arc / Data Center) | `xpu-smi` (Intel XPU Manager). LibreHardwareMonitor over WMI on Windows is a fallback. |
+| GPU name / VRAM only (any vendor, no tool) | `Win32_VideoController` on Windows — name and VRAM only; live stats show **N/A**. |
+| CPU temperature (Windows) | LibreHardwareMonitor (or OpenHardwareMonitor) running, read over WMI. See below. |
+| CPU temperature (Linux) | `psutil.sensors_temperatures()` where the kernel exposes it. |
+
+### GPU support
+
+Raven Monitor tries the vendor tools in order — NVIDIA, then AMD,
+then Intel — and fills in any gaps from LibreHardwareMonitor on
+Windows. A field the available tools cannot provide stays **N/A**
+rather than being guessed.
+
+| GPU | Tool | Temp | Load | VRAM | Clock | Power | Fan |
+|---|---|---|---|---|---|---|---|
+| NVIDIA | `nvidia-smi` | Yes | Yes | Yes | Yes | Yes | Yes |
+| AMD | `amd-smi` (Linux / ROCm 7+) | Yes | Yes | Yes | Yes | Yes | Yes |
+| AMD | `rocm-smi` (Linux, older) | Yes | Yes | Yes | Yes | Yes | Yes |
+| AMD | LibreHardwareMonitor (Windows) | Yes | Yes | Best effort | Yes | Yes | Best effort |
+| Intel Arc / Data Center | `xpu-smi` | Yes | Sometimes* | Yes | Sometimes* | Yes | Often N/A |
+| Intel Arc | LibreHardwareMonitor (Windows) | Yes | Yes | Best effort | Yes | Yes | Best effort |
+| Any, no tool installed | `Win32_VideoController` (Windows) | N/A | N/A | Name + VRAM only | N/A | N/A | N/A |
+
+\* On some consumer Intel Arc drivers, utilisation, clock and fan
+read **N/A** from `xpu-smi` — a driver telemetry limit, not a bug.
+Power and memory usually still report.
+
+AMD on Windows has no `amd-smi` in the standard Adrenalin driver,
+so live AMD stats on Windows come from LibreHardwareMonitor (free,
+open source — run it alongside Raven Monitor, as with CPU
+temperature). VRAM and fan speed from LibreHardwareMonitor are
+best-effort: VRAM is reported in GB and fan speed comes from the
+fan-control percentage, so both can be approximate.
+
+### CPU temperature on Windows — important
+
+Ryzen CPUs do not expose temperature through the standard Windows APIs
+that Python can read. Raven Monitor therefore tries LibreHardwareMonitor
+over WMI, and if that is not available it honestly shows **N/A**
+instead of inventing a number.
+
+To get CPU temperature:
+
+1. Download LibreHardwareMonitor (free, open source) and run it.
+   It must be running while Raven Monitor is open.
+2. Install the optional WMI package:
+   ```powershell
+   pip install wmi
+   ```
+   (It is commented out in `requirements.txt` — it is Windows-only.)
+3. Restart Raven Monitor. CPU temperature should now appear.
+
+If LibreHardwareMonitor is not running, everything else still works —
+only CPU temperature shows **N/A**.
+
+## FPS tracking
+
+Raven Monitor can track real frame rates for any game, on any PC —
+nothing here is tied to a particular game, GPU, resolution or
+target frame rate. All numbers come from live frame-presentation
+events on your own machine.
+
+### What it measures
+
+| Card | Meaning |
+|---|---|
+| FPS now | Frames presented in the last 1 second. |
+| Average FPS | 1000 divided by the mean frame time over the session — the standard PresentMon way of computing mean FPS. |
+| 1% Low FPS | The FPS during the worst 1% of frames. Each frame contributes its own FPS (1000 / its frame time); the 1st percentile of those per-frame FPS values is the 1% Low. Computed over the current session (up to the most recent 10,000 frames). Needs at least 100 frames, otherwise it shows **N/A**. |
+| Frame time | The most recent frame's time in ms (16.7 ms ≈ 60 FPS, 8.3 ms ≈ 120 FPS). |
+
+### How it works
+
+FPS is captured with **PresentMon** (free, open source, MIT licence,
+from Intel / GameTechDev), which traces the Windows events raised
+every time an application presents a frame. Raven Monitor runs the
+PresentMon console application for your chosen process and reads
+its CSV output live — one row per frame, using the
+`MsBetweenPresents` column (the time between one Present call and
+the previous one) as the frame time. Dropped frames (rendered but
+never displayed) and the first frame of a capture are skipped.
+
+### Setting it up
+
+1. Download PresentMon from the
+   [GameTechDev/PresentMon releases](https://github.com/GameTechDev/PresentMon/releases)
+   (the console application, e.g. `PresentMon-2.3.1-x64.exe`).
+   PresentMon is **not** bundled with Raven Monitor and is never
+   downloaded by the app.
+2. Put `PresentMon.exe` on your PATH, or in a `tools/` folder next
+   to the app (`Raven-Monitor/tools/PresentMon.exe`).
+3. Run Raven Monitor **as administrator**, or add your Windows
+   user to the "Performance Log Users" group — PresentMon needs
+   that access to trace frame events, and without it you will see
+   an access-denied error.
+4. In the app, type a process name in the "Game / process" field
+   (e.g. `game.exe`), or click **Detect** to fill in the
+   foreground window's process, then click **Start FPS tracking**.
+   Click **Stop FPS tracking** (or close the game) to stop.
+
+FPS tracking is Windows-only. On other systems, or without
+PresentMon installed, all FPS cards show **N/A** and the rest of
+the app works normally.
+
+### Limitations
+
+- Some games and anti-cheat systems block ETW frame capture, or
+  run in a mode PresentMon cannot see — those games will show
+  **N/A** or no frames. This is a capture limit, not a bug.
+- FPS numbers depend on the game, its settings, resolution and
+  what is happening on screen; they are a measurement of that
+  session, not a benchmark score.
+- 1% Low is computed over the current tracking session only.
+  Stopping and restarting tracking starts a new session.
+- PresentMon captures one target process at a time. To track a
+  different game, stop tracking and start it again with the new
+  process name.
+
+## What works where
+
+| Feature | Windows | Linux |
+|---|---:|---:|
+| CPU / RAM / disk / network / uptime | Yes | Yes |
+| GPU (NVIDIA, via `nvidia-smi`) | Yes | Yes, if `nvidia-smi` is installed |
+| GPU (AMD, via `amd-smi` / `rocm-smi`) | Via LibreHardwareMonitor (see above) | Yes, if `amd-smi` / `rocm-smi` is installed |
+| GPU (Intel Arc, via `xpu-smi`) | Yes, if `xpu-smi` is installed, else LibreHardwareMonitor | Yes, if `xpu-smi` is installed |
+| GPU name / VRAM only (no tool) | Yes (`Win32_VideoController`) | No — needs a vendor tool |
+| CPU temperature | With LibreHardwareMonitor (see above) | Where the kernel exposes a sensor |
+| FPS tracking | Yes, with PresentMon (see above) | No — Windows + PresentMon only |
+| Motherboard name | Yes (WMI) | Best effort from DMI |
+| GUI | Yes | Yes, with a display and Tk |
+
+## Project layout
+
+```text
+Raven-Monitor/
+├── main.py                    # Entry point: python main.py
+├── config.json                # Your saved view choices (created on first change, git-ignored)
+├── raven_monitor/
+│   ├── __init__.py
+│   ├── collector.py           # All sensor reading (psutil, vendor GPU tools, WMI)
+│   ├── fps.py                 # FPS tracking via PresentMon (Windows)
+│   ├── settings.py            # Visibility toggles: defaults, load/save config.json
+│   └── app.py                 # tkinter + matplotlib UI, charts, controls, Customise view
+├── requirements.txt
+├── README.md
+├── LICENSE
+└── logs/                      # CSV logs go here (git-ignored)
+```
+
+## Troubleshooting
+
+**`python` is not recognised** — reinstall Python from python.org and
+tick *Add python.exe to PATH*, or use `py main.py` instead.
+
+**GPU cards all show N/A** — check the vendor tool works in a
+terminal: `nvidia-smi` for NVIDIA, `amd-smi metric` (or `rocm-smi`)
+for AMD on Linux, `xpu-smi` for Intel. If the tool is missing,
+install it with the driver / ROCm / Intel XPU Manager. On Windows,
+AMD cards need LibreHardwareMonitor running (see "GPU support"
+above); without a vendor tool or LibreHardwareMonitor, only the GPU
+name and VRAM can be shown.
+
+**FPS cards all show N/A** — FPS tracking needs Windows and
+PresentMon. Check PresentMon is on PATH or in `tools/`, that you
+ran Raven Monitor as administrator (or are in "Performance Log
+Users"), and that the game process name is spelled correctly
+(including `.exe`). Some games / anti-cheat systems block capture.
+
+**CPU temperature shows N/A** — see "CPU temperature on Windows" above.
+This is expected without LibreHardwareMonitor running.
+
+**Charts are flat / empty** — wait a few seconds for history to build
+up, and check the app is not paused. Missing sensors are left blank
+rather than plotted as zero.
+
+**My custom view reset itself** — your choices live in
+`config.json` next to the app. If that file was deleted, moved
+or edited into something invalid, the app falls back to showing
+everything. Just open **Customise view** and set it up again.
+
+**`ModuleNotFoundError: psutil` / `matplotlib`** — make sure the virtual
+environment is activated (`.venv\Scripts\activate`) before running
+`pip install -r requirements.txt`.
+
+## Known limitations (v1)
+
+- AMD on Windows has no `amd-smi` in the standard driver, so live
+  AMD stats there come from LibreHardwareMonitor and are best-effort.
+- Intel Arc utilisation, clock and fan can read **N/A** from
+  `xpu-smi` on some drivers — a telemetry limit, not a bug.
+- CPU temperature on Windows needs LibreHardwareMonitor running.
+- FPS tracking is Windows-only and needs PresentMon; some games /
+  anti-cheat systems block frame capture.
+- No per-core temperatures, no per-process list, no alerts or tray icon
+  yet — those are planned for a later version.
+- Fan speed and power come from the vendor GPU tool (or
+  LibreHardwareMonitor), so they are GPU-only.
+  CPU fan speed is not reported in v1.
+- The app is a desktop window, not a game overlay.
+
+## Licence
+
+MIT — see [LICENSE](LICENSE).

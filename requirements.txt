@@ -1,0 +1,5 @@
+psutil>=5.9
+matplotlib>=3.7
+# Optional, Windows only — enables CPU temperature via
+# LibreHardwareMonitor / OpenHardwareMonitor over WMI:
+# wmi>=1.5

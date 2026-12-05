@@ -1,0 +1,589 @@
+"""Raven Monitor — FPS tracking via Microsoft PresentMon.
+
+FPS is captured from real frame-presentation events, not estimated
+from GPU utilisation. On Windows, PresentMon (free, open source, MIT
+licence, from Intel / GameTechDev) traces the ETW events raised every
+time an application presents a frame, and reports one CSV row per
+frame. Raven Monitor reads those rows live from PresentMon's stdout
+and turns the per-frame times into FPS statistics.
+
+PresentMon CSV format (verified against the PresentMon console-app
+documentation, GameTechDev/PresentMon, README-ConsoleApplication.md):
+- Launched with ``--v1_metrics`` the CSV has one row per presented
+  frame, with columns including ``Application``, ``ProcessID``,
+  ``Dropped``, ``TimeInSeconds`` and ``MsBetweenPresents``.
+- ``MsBetweenPresents`` is the time, in milliseconds, between this
+  Present() call and the previous one — i.e. the frame time. This is
+  the value all FPS maths here is built on.
+- ``Dropped`` is 1 for a frame that was rendered but never displayed;
+  dropped frames are skipped for the statistics below, because they
+  were never shown on screen.
+- The first frame of a capture has no previous present, so its
+  ``MsBetweenPresents`` is 0 / blank and is skipped.
+- PresentMon 2.x default (v2) metrics use the same column names
+  (``MsBetweenPresents`` etc.), so the parser matches column names
+  case-insensitively and accepts either.
+- PresentMon needs ETW access: run as administrator, or as a user in
+  the "Performance Log Users" group, otherwise it fails with
+  "failed to start trace session (access denied)".
+
+Metric definitions used here (also documented in README.md):
+- Current FPS: number of frames presented in the last 1.0 second.
+  Needs at least 2 frames in that window, otherwise None.
+- Average FPS: 1000 divided by the mean frame time over the
+  session — the standard PresentMon way ("average the
+  MsBetweenPresents column and invert it"). Needs at least 2
+  frames, otherwise None.
+- 1% Low FPS: the 1st percentile of per-frame FPS over the
+  current session (since tracking started, up to the most recent
+  10,000 frames). Each frame contributes its own FPS
+  (1000 / its frame time in ms); the 1st percentile of those
+  values is the FPS during the worst 1% of frames. Needs at
+  least 100 frames, otherwise None — with fewer frames a
+  percentile is not meaningful. (Taking the 99th percentile of
+  frame times instead would miss a slow tail when exactly 1% of
+  frames are slow, so the FPS percentile is used.)
+- Frame time (ms): the most recent frame's MsBetweenPresents, and
+  the session mean is available as ``frame_time_avg_ms``.
+
+Rules:
+- Never invent FPS. If PresentMon is not installed, no game is
+  running, the target process exits, or PresentMon errors, every
+  FPS value is None and the UI shows "N/A".
+- No game, process, hardware, resolution, refresh rate or FPS
+  target is hardcoded anywhere here. The target process comes
+  from the user (typed, or auto-detected from the foreground
+  window), and all numbers come from live PresentMon rows.
+- Windows only. On other platforms the tracker reports
+  "not available" and all values stay None.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import math
+import os
+import platform
+import shutil
+import subprocess
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass, field
+
+# Frame times outside this range cannot be real presents (a frame
+# faster than 0.1 ms would be >10,000 FPS; slower than 1000 ms
+# would be <1 FPS for a whole second) — treat them as bad rows.
+_MIN_FRAME_TIME_MS = 0.1
+_MAX_FRAME_TIME_MS = 1000.0
+
+# 1% Low needs at least this many frames in the session, otherwise
+# the 99th percentile is not meaningful.
+_MIN_FRAMES_FOR_1PCT_LOW = 100
+
+# How many frame times to keep for the session percentile. 10,000
+# frames is ~3 minutes at 60 FPS; older frames are dropped from the
+# percentile window (and noted in the docstring above as "the
+# current session" — in practice the most recent 10,000 frames).
+_MAX_SESSION_FRAMES = 10_000
+
+
+# ---------------------------------------------------------------------------
+# Pure parsing / statistics — no subprocess, no OS, fully testable
+# ---------------------------------------------------------------------------
+
+def _to_float(value: object) -> float | None:
+    """Best-effort float from a CSV cell ("16.7", "N/A", "" -> None)."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip()
+    if not text or text.upper() in ("N/A", "NA", "NULL", "-"):
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _norm_header(name: str) -> str:
+    """Normalise a CSV header for comparison: lower-case, alphanumerics."""
+    return "".join(ch for ch in name.lower() if ch.isalnum())
+
+
+def parse_presentmon_row(row: dict) -> float | None:
+    """Frame time in ms from one PresentMon CSV row dict, or None.
+
+    The row is a ``csv.DictReader`` row. Prefers ``MsBetweenPresents``
+    (the frame time); falls back to ``MsBetweenDisplayChange`` only
+    if MsBetweenPresents is absent. Skips dropped frames
+    (``Dropped`` == 1) and the first frame of a capture
+    (MsBetweenPresents == 0 / blank). Returns None for any row that
+    cannot be used as a real frame time.
+    """
+    # Normalise keys once: {"msbetweenpresents": "16.7", ...}
+    norm = {}
+    for key, value in row.items():
+        if key is None:
+            continue
+        norm[_norm_header(str(key))] = value
+
+    dropped = _to_float(norm.get("dropped"))
+    if dropped is not None and dropped != 0:
+        return None
+
+    frame_ms = _to_float(norm.get("msbetweenpresents"))
+    if frame_ms is None:
+        frame_ms = _to_float(norm.get("msbetweendisplaychange"))
+    if frame_ms is None:
+        return None
+    if not (_MIN_FRAME_TIME_MS <= frame_ms <= _MAX_FRAME_TIME_MS):
+        return None
+    return frame_ms
+
+
+def parse_presentmon_csv_text(text: str) -> list[float]:
+    """All usable frame times (ms) from a block of PresentMon CSV text.
+
+    Used for offline analysis and for tests. The header row is
+    matched by name, so column order does not matter.
+    """
+    frame_times: list[float] = []
+    try:
+        reader = csv.DictReader(io.StringIO(text.strip()))
+    except Exception:
+        return frame_times
+    for row in reader:
+        frame_ms = parse_presentmon_row(row)
+        if frame_ms is not None:
+            frame_times.append(frame_ms)
+    return frame_times
+
+
+def percentile(sorted_values: list[float], pct: float) -> float | None:
+    """Nearest-rank percentile of an already-sorted list, or None."""
+    if not sorted_values:
+        return None
+    if not 0.0 <= pct <= 100.0:
+        return None
+    rank = math.ceil(pct / 100.0 * len(sorted_values))
+    rank = max(1, min(rank, len(sorted_values)))
+    return sorted_values[rank - 1]
+
+
+@dataclass
+class FpsStats:
+    """One snapshot of FPS statistics; all None when unavailable."""
+
+    current_fps: float | None = None
+    average_fps: float | None = None
+    low_1pct_fps: float | None = None
+    frame_time_ms: float | None = None
+    frame_time_avg_ms: float | None = None
+    frames_total: int = 0
+    session_seconds: float = 0.0
+
+
+class FrameStats:
+    """Accumulates frame times and computes FPS statistics.
+
+    Thread-safe: PresentMon's reader thread calls ``add_frame`` while
+    the UI thread calls ``stats``.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        # (monotonic timestamp, frame time ms) for the last 1 s window
+        # and for the session totals.
+        self._recent: deque = deque()
+        self._session_times: deque = deque(maxlen=_MAX_SESSION_FRAMES)
+        self._frames_total = 0
+        self._first_time: float | None = None
+        self._last_time: float | None = None
+        self._last_frame_ms: float | None = None
+
+    def add_frame(self, frame_ms: float, timestamp: float | None = None) -> None:
+        """Record one presented frame."""
+        if frame_ms is None or not (
+            _MIN_FRAME_TIME_MS <= frame_ms <= _MAX_FRAME_TIME_MS
+        ):
+            return
+        now = timestamp if timestamp is not None else time.monotonic()
+        with self._lock:
+            self._recent.append((now, frame_ms))
+            self._session_times.append(frame_ms)
+            self._frames_total += 1
+            if self._first_time is None:
+                self._first_time = now
+            self._last_time = now
+            self._last_frame_ms = frame_ms
+
+    def reset(self) -> None:
+        """Clear all accumulated frames (new tracking session)."""
+        with self._lock:
+            self._recent.clear()
+            self._session_times.clear()
+            self._frames_total = 0
+            self._first_time = None
+            self._last_time = None
+            self._last_frame_ms = None
+
+    def stats(self, now: float | None = None) -> FpsStats:
+        """Current / Average / 1% Low FPS from the frames recorded."""
+        now = now if now is not None else time.monotonic()
+        with self._lock:
+            recent = [(t, ms) for t, ms in self._recent if now - t <= 1.0]
+            # Drop stale entries so the deque does not grow unbounded.
+            while self._recent and now - self._recent[0][0] > 1.0:
+                self._recent.popleft()
+            session = list(self._session_times)
+            total = self._frames_total
+            first = self._first_time
+            last = self._last_time
+            last_frame = self._last_frame_ms
+
+        current: float | None = None
+        if len(recent) >= 2:
+            current = float(len(recent))
+
+        average: float | None = None
+        session_seconds = 0.0
+        if total >= 2 and first is not None and last is not None:
+            session_seconds = last - first
+
+        low_1pct: float | None = None
+        frame_avg: float | None = None
+        if session:
+            frame_avg = sum(session) / len(session)
+            # Average FPS = 1000 / mean frame time (the standard
+            # PresentMon definition). Using frames / span instead
+            # would read high for short sessions (2 frames over one
+            # 16.7 ms interval would claim 120 FPS at 60 FPS).
+            if total >= 2 and frame_avg > 0:
+                average = 1000.0 / frame_avg
+            # 1% Low = 1st percentile of per-frame FPS. Each frame
+            # contributes 1000 / its frame time; the slowest 1% of
+            # frames sit at the bottom of that distribution.
+            if len(session) >= _MIN_FRAMES_FOR_1PCT_LOW:
+                per_frame_fps = sorted(1000.0 / ms for ms in session)
+                low_1pct = percentile(per_frame_fps, 1.0)
+
+        return FpsStats(
+            current_fps=current,
+            average_fps=average,
+            low_1pct_fps=low_1pct,
+            frame_time_ms=last_frame,
+            frame_time_avg_ms=frame_avg,
+            frames_total=total,
+            session_seconds=session_seconds,
+        )
+
+
+# ---------------------------------------------------------------------------
+# PresentMon discovery and process targeting
+# ---------------------------------------------------------------------------
+
+def find_presentmon() -> str | None:
+    """Full path to PresentMon, or None if it is not installed.
+
+    Looks on PATH for the console executable (any of its common
+    names) and in a ``tools/`` folder next to the project root, so
+    users can drop PresentMon there without editing PATH. The
+    executable is never downloaded by this app.
+    """
+    for name in ("PresentMon", "PresentMon-2.3.1-x64", "presentmon",
+                 "PresentMon.exe", "presentmon.exe"):
+        found = shutil.which(name)
+        if found:
+            return found
+    here = os.path.dirname(os.path.abspath(__file__))
+    project_root = os.path.dirname(here)
+    for candidate in (
+        os.path.join(project_root, "tools", "PresentMon.exe"),
+        os.path.join(project_root, "tools", "presentmon.exe"),
+        os.path.join(project_root, "tools", "PresentMon"),
+        os.path.join(project_root, "tools", "presentmon"),
+    ):
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def presentmon_available() -> bool:
+    """True when PresentMon can be found on this machine."""
+    return find_presentmon() is not None
+
+
+def auto_detect_target() -> str | None:
+    """Exe name of the foreground window's process, or None.
+
+    Windows only, via the Win32 foreground window. This is only a
+    suggestion to pre-fill the target field — any process can be a
+    game, and the user can type any exe name instead. Returns None
+    on other platforms or when the foreground process cannot be
+    identified.
+    """
+    if platform.system() != "Windows":
+        return None
+    try:
+        import ctypes
+        import ctypes.wintypes
+
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return None
+        pid = ctypes.wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if not pid.value:
+            return None
+        import psutil
+
+        return psutil.Process(pid.value).name()
+    except Exception:
+        return None
+
+
+def list_candidate_processes() -> list[str]:
+    """Exe names of currently running processes, de-duplicated.
+
+    Best effort, for populating a target list. Returns [] on error.
+    Only names ending in .exe (Windows) or with no extension
+    filtering on other platforms are returned, sorted, unique.
+    """
+    try:
+        import psutil
+
+        names: set[str] = set()
+        for proc in psutil.process_iter(["name"]):
+            try:
+                name = (proc.info.get("name") or "").strip()
+            except Exception:
+                continue
+            if name:
+                names.add(name)
+        return sorted(names)
+    except Exception:
+        return []
+
+
+# ---------------------------------------------------------------------------
+# Live tracker — runs PresentMon as a subprocess and parses its stdout
+# ---------------------------------------------------------------------------
+
+class FpsTracker:
+    """Runs PresentMon for one target process and computes FPS live.
+
+    Usage:
+        tracker = FpsTracker()
+        tracker.start("game.exe")   # or tracker.start() to auto-detect
+        stats = tracker.stats()     # FpsStats, all None until frames arrive
+        tracker.stop()
+
+    The tracker is inert on non-Windows platforms and when
+    PresentMon is missing: ``start`` returns False and sets
+    ``status_message``; ``stats`` stays all-None; nothing crashes.
+    """
+
+    def __init__(self) -> None:
+        self._stats = FrameStats()
+        self._proc: subprocess.Popen | None = None
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self.target: str | None = None
+        self.status: str = "idle"  # idle | running | not_available | error
+        self.status_message: str = "FPS tracking not started."
+        self.presentmon_path: str | None = None
+
+    # -- state ---------------------------------------------------------------
+
+    @property
+    def running(self) -> bool:
+        """True while PresentMon is capturing frames for a target."""
+        return self._proc is not None and self._proc.poll() is None
+
+    @property
+    def available(self) -> bool:
+        """True when this machine can do FPS tracking at all."""
+        return platform.system() == "Windows" and presentmon_available()
+
+    def stats(self) -> FpsStats:
+        """Latest FPS statistics (all None when nothing captured yet)."""
+        return self._stats.stats()
+
+    # -- control -------------------------------------------------------------
+
+    def start(self, process_name: str | None = None) -> bool:
+        """Start tracking ``process_name`` (or the foreground app).
+
+        Returns True when PresentMon launched, False otherwise (with
+        ``status`` / ``status_message`` explaining why). Starting
+        again while running restarts tracking for the new target.
+        """
+        if self.running:
+            self.stop()
+        self._stats.reset()
+
+        if platform.system() != "Windows":
+            self.status = "not_available"
+            self.status_message = (
+                "FPS tracking needs Windows and PresentMon."
+            )
+            return False
+
+        exe = find_presentmon()
+        if not exe:
+            self.status = "not_available"
+            self.status_message = (
+                "PresentMon not found. Download it from the "
+                "GameTechDev/PresentMon releases and put "
+                "PresentMon.exe on PATH or in the tools/ folder."
+            )
+            return False
+
+        target = (process_name or "").strip() or auto_detect_target()
+        if not target:
+            self.status = "error"
+            self.status_message = (
+                "No game process to track. Type a process name "
+                "(e.g. game.exe) or start a game first."
+            )
+            return False
+
+        # PresentMon console options (see README-ConsoleApplication.md):
+        # --v1_metrics: stable CSV with MsBetweenPresents per frame.
+        # --process_name: only record that exe.
+        # --output_stdout: stream CSV to stdout for live parsing.
+        # --no_console_stats: keep stdout purely CSV.
+        # --stop_existing_session: reuse the "RavenMonitor" ETW
+        #   session instead of failing if a previous run left one.
+        # --terminate_on_proc_exit: stop when the game exits.
+        # ETW needs admin rights or "Performance Log Users"
+        # membership; without it PresentMon exits with an
+        # access-denied error, which the reader thread reports.
+        args = [
+            exe,
+            "--v1_metrics",
+            "--process_name", target,
+            "--output_stdout",
+            "--no_console_stats",
+            "--stop_existing_session",
+            "--session_name", "RavenMonitor",
+            "--terminate_on_proc_exit",
+        ]
+        try:
+            proc = subprocess.Popen(
+                args,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        except OSError as exc:
+            self.status = "error"
+            self.status_message = f"Could not start PresentMon: {exc}"
+            return False
+
+        self._proc = proc
+        self._stop.clear()
+        self.target = target
+        self.presentmon_path = exe
+        self.status = "running"
+        self.status_message = f"Tracking {target} — waiting for frames…"
+        self._thread = threading.Thread(
+            target=self._reader_loop, args=(proc,), daemon=True
+        )
+        self._thread.start()
+        return True
+
+    def stop(self) -> None:
+        """Stop PresentMon (if running) and keep the session stats."""
+        self._stop.set()
+        proc = self._proc
+        self._proc = None
+        if proc is not None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=3)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        thread = self._thread
+        self._thread = None
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=2)
+        if self.status == "running":
+            self.status = "idle"
+            self.status_message = "FPS tracking stopped."
+        self.target = None
+
+    # -- reader thread -------------------------------------------------------
+
+    def _reader_loop(self, proc: subprocess.Popen) -> None:
+        """Parse PresentMon's stdout CSV lines into frame times."""
+        header: dict[str, int] | None = None
+        try:
+            stdout = proc.stdout
+            if stdout is None:
+                return
+            for line in stdout:
+                if self._stop.is_set():
+                    break
+                line = line.strip()
+                if not line:
+                    continue
+                # First non-empty line is the CSV header.
+                if header is None:
+                    try:
+                        fields = next(csv.reader(io.StringIO(line)))
+                    except Exception:
+                        continue
+                    header = {
+                        _norm_header(name): i
+                        for i, name in enumerate(fields)
+                    }
+                    if "msbetweenpresents" not in header:
+                        # Not a PresentMon CSV header (e.g. an error
+                        # line) — keep looking for the real header.
+                        header = None
+                    continue
+                try:
+                    cells = next(csv.reader(io.StringIO(line)))
+                except Exception:
+                    continue
+                row = {}
+                for name, idx in header.items():
+                    if idx < len(cells):
+                        row[name] = cells[idx]
+                frame_ms = parse_presentmon_row(row)
+                if frame_ms is not None:
+                    self._stats.add_frame(frame_ms)
+                    if self.status == "running":
+                        self.status_message = (
+                            f"Tracking {self.target}."
+                        )
+        except Exception:
+            pass
+        finally:
+            # PresentMon exited. If we never saw a frame, surface why:
+            # most commonly access denied (needs admin / Performance
+            # Log Users) or the target process never presented.
+            if self._stats.stats().frames_total == 0 and not self._stop.is_set():
+                self.status = "error"
+                self.status_message = (
+                    "PresentMon stopped without capturing frames. "
+                    "Run Raven Monitor as administrator (or add your "
+                    "user to 'Performance Log Users'), and make sure "
+                    "the game is running."
+                )
+            elif self.status == "running" and not self._stop.is_set():
+                self.status = "idle"
+                self.status_message = (
+                    "PresentMon stopped (the game may have exited)."
+                )

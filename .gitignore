@@ -1,0 +1,11 @@
+# Raven Monitor
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+logs/*.csv
+config.json
+.DS_Store
+Thumbs.db
