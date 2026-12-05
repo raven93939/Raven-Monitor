@@ -1,4 +1,10 @@
-# Raven Monitor
+<p align="center">
+  <a href="https://github.com/raven93939/Raven-Monitor/releases"><img src="https://img.shields.io/github/v/release/raven93939/Raven-Monitor" alt="Latest release"></a>
+  <a href="https://github.com/raven93939/Raven-Monitor/actions"><img src="https://github.com/raven93939/Raven-Monitor/actions/workflows/build-windows.yml/badge.svg" alt="Build status"></a>
+  <img src="https://img.shields.io/github/license/raven93939/Raven-Monitor" alt="Licence: MIT">
+  <img src="https://img.shields.io/badge/platform-Windows-0078D6" alt="Platform: Windows">
+  <img src="https://img.shields.io/badge/python-3.10%2B-blue" alt="Python 3.10+">
+</p>
 
 A HWiNFO-style real-time PC hardware monitor for Windows — live stats,
 specs and graphs in one dark-themed desktop window, with a refreshed
