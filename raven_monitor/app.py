@@ -36,6 +36,7 @@ from .settings import (
     save_visibility,
     visible_charts,
 )
+from .paths import project_root
 
 # ---------------------------------------------------------------------------
 # Theme — refreshed modern look (same layout, softer layered palette)
@@ -745,8 +746,7 @@ class RavenMonitorApp:
 
     def _toggle_logging(self) -> None:
         if self.logging_enabled.get():
-            logs_dir = os.path.join(os.path.dirname(os.path.dirname(
-                os.path.abspath(__file__))), "logs")
+            logs_dir = os.path.join(project_root(), "logs")
             try:
                 self._log_fh, self._log_path = open_log_file(logs_dir)
             except OSError as exc:

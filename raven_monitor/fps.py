@@ -72,6 +72,8 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
+from .paths import project_root
+
 # Frame times outside this range cannot be real presents (a frame
 # faster than 0.1 ms would be >10,000 FPS; slower than 1000 ms
 # would be <1 FPS for a whole second) — treat them as bad rows.
@@ -298,13 +300,12 @@ def find_presentmon() -> str | None:
         found = shutil.which(name)
         if found:
             return found
-    here = os.path.dirname(os.path.abspath(__file__))
-    project_root = os.path.dirname(here)
+    root = project_root()
     for candidate in (
-        os.path.join(project_root, "tools", "PresentMon.exe"),
-        os.path.join(project_root, "tools", "presentmon.exe"),
-        os.path.join(project_root, "tools", "PresentMon"),
-        os.path.join(project_root, "tools", "presentmon"),
+        os.path.join(root, "tools", "PresentMon.exe"),
+        os.path.join(root, "tools", "presentmon.exe"),
+        os.path.join(root, "tools", "PresentMon"),
+        os.path.join(root, "tools", "presentmon"),
     ):
         if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
             return candidate

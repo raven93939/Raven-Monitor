@@ -5,6 +5,32 @@ specs and graphs in one dark-themed desktop window, with a refreshed
 modern look: softer layered panels, a blue-to-sky gradient accent,
 and gradient-style fills under the charts.
 
+## Download (Windows)
+
+**No Python needed — just download and double-click:**
+
+1. Go to the [Releases page](https://github.com/raven93939/Raven-Monitor/releases)
+   and download `RavenMonitor.exe` from the latest release.
+2. Double-click `RavenMonitor.exe`. That's it.
+
+Windows 10 / 11, 64-bit only. The exe is a single file — it does not
+install anything and does not need Python. Your view choices are saved
+to `config.json` next to the exe, and CSV logs go to a `logs/` folder
+next to the exe.
+
+> **First run — SmartScreen:** the exe is not code-signed (signing
+> certificates cost money), so Windows SmartScreen may warn that it
+> is from an unknown publisher. Click **More info**, then **Run anyway**.
+> Some antivirus software also flags unsigned PyInstaller exes as a
+> false positive. If you would rather not run an unsigned exe, run
+> from source instead (see "Install on Windows" below).
+
+**Still needed separately — not bundled with the exe:**
+- **FPS tracking** needs PresentMon — see "FPS tracking" below.
+- **CPU temperature on Windows** needs LibreHardwareMonitor running
+  (see "CPU temperature on Windows" below). The `wmi` package the
+  exe needs to talk to it *is* bundled, so no extra install there.
+
 ## Features
 
 - **System overview** — CPU model, cores / threads, RAM, GPU name and VRAM,
@@ -35,7 +61,11 @@ and gradient-style fills under the charts.
   GPU cards show **N/A**; see "GPU support" below)
 - No other hardware or accounts needed
 
-## Install on Windows
+## Install on Windows (run from source)
+
+Prefer the one-click exe? See [Download (Windows)](#download-windows)
+above — the steps below are for running from Python source, e.g. if
+you want to change the code.
 
 ```powershell
 # 1. Clone the repo (or download it), then open a terminal in the folder
@@ -51,6 +81,10 @@ pip install -r requirements.txt
 # 4. Run it
 python main.py
 ```
+
+To build the exe yourself on Windows instead, just double-click
+`build.bat` — it creates the virtual environment, installs the
+dependencies and runs PyInstaller, producing `dist\RavenMonitor.exe`.
 
 That's it — the app uses only `tkinter` (built into Python),
 `matplotlib` for the charts and `psutil` for the stats. No PyQt,
@@ -190,7 +224,8 @@ never displayed) and the first frame of a capture are skipped.
    PresentMon is **not** bundled with Raven Monitor and is never
    downloaded by the app.
 2. Put `PresentMon.exe` on your PATH, or in a `tools/` folder next
-   to the app (`Raven-Monitor/tools/PresentMon.exe`).
+   to the app — next to `RavenMonitor.exe` if you use the exe, or
+   `Raven-Monitor/tools/PresentMon.exe` when running from source.
 3. Run Raven Monitor **as administrator**, or add your Windows
    user to the "Performance Log Users" group — PresentMon needs
    that access to trace frame events, and without it you will see
@@ -237,11 +272,16 @@ the app works normally.
 ```text
 Raven-Monitor/
 ├── main.py                    # Entry point: python main.py
+├── build.bat                  # Double-click on Windows to build dist\RavenMonitor.exe
+├── RavenMonitor.spec          # PyInstaller spec for the one-file exe
+├── .github/workflows/
+│   └── build-windows.yml      # Builds the exe on GitHub Actions and attaches it to a Release
 ├── config.json                # Your saved view choices (created on first change, git-ignored)
 ├── raven_monitor/
 │   ├── __init__.py
 │   ├── collector.py           # All sensor reading (psutil, vendor GPU tools, WMI)
 │   ├── fps.py                 # FPS tracking via PresentMon (Windows)
+│   ├── paths.py               # Project-root resolution (exe folder when frozen)
 │   ├── settings.py            # Visibility toggles: defaults, load/save config.json
 │   └── app.py                 # tkinter + matplotlib UI, charts, controls, Customise view
 ├── requirements.txt
@@ -249,6 +289,24 @@ Raven-Monitor/
 ├── LICENSE
 └── logs/                      # CSV logs go here (git-ignored)
 ```
+
+## Making a release (for the maintainer)
+
+Releases are built automatically by GitHub Actions — no Windows
+machine needed. To publish one:
+
+```powershell
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+Pushing a tag matching `v*.*.*` triggers the Windows build; a few
+minutes later a release called `v1.0.0` appears on the
+[Releases page](https://github.com/raven93939/Raven-Monitor/releases)
+with `RavenMonitor.exe` attached. You can also run the workflow
+manually from the repo's **Actions** tab (Run workflow) — that
+uploads the exe as a workflow artifact without creating a release,
+which is handy for testing the build.
 
 ## Troubleshooting
 

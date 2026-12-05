@@ -18,6 +18,8 @@ from __future__ import annotations
 import json
 import os
 
+from .paths import project_root
+
 # ---------------------------------------------------------------------------
 # Toggleable items: (key, human-readable label)
 #
@@ -67,10 +69,8 @@ CONFIG_FILENAME = "config.json"
 
 
 def default_config_path() -> str:
-    """Path of ``config.json`` in the project root (next to main.py)."""
-    here = os.path.dirname(os.path.abspath(__file__))
-    project_root = os.path.dirname(here)
-    return os.path.join(project_root, CONFIG_FILENAME)
+    """Path of ``config.json`` in the project root (next to main.py / the exe)."""
+    return os.path.join(project_root(), CONFIG_FILENAME)
 
 
 def default_visibility() -> dict[str, bool]:
