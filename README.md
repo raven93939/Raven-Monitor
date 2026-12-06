@@ -1,6 +1,11 @@
 <p align="center">
+  <img src="docs/banner.png" alt="Raven Monitor — Real-time PC hardware monitor">
+</p>
+
+<p align="center">
   <a href="https://github.com/raven93939/Raven-Monitor/releases"><img src="https://img.shields.io/github/v/release/raven93939/Raven-Monitor" alt="Latest release"></a>
-  <a href="https://github.com/raven93939/Raven-Monitor/actions"><img src="https://github.com/raven93939/Raven-Monitor/actions/workflows/build-windows.yml/badge.svg" alt="Build status"></a>
+  <a href="https://github.com/raven93939/Raven-Monitor/actions"><img src="https://github.com/raven93939/Raven-Monitor/actions/workflows/build-windows.yml/badge.svg" alt="Windows build status"></a>
+  <a href="https://github.com/raven93939/Raven-Monitor/actions"><img src="https://github.com/raven93939/Raven-Monitor/actions/workflows/build-linux.yml/badge.svg" alt="Linux build status"></a>
   <img src="https://img.shields.io/github/license/raven93939/Raven-Monitor" alt="Licence: MIT">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-0078D6" alt="Platform: Windows and Linux">
   <img src="https://img.shields.io/badge/python-3.10%2B-blue" alt="Python 3.10+">
@@ -382,17 +387,17 @@ Releases are built automatically by GitHub Actions — no Windows
 machine needed. To publish one:
 
 ```powershell
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.0.2
+git push origin v1.0.2
 ```
 
 Pushing a tag matching `v*.*.*` triggers both the Windows build
-and the Linux build; a few minutes later a release called `v1.0.0`
+and the Linux build; a few minutes later a release called `v1.0.2`
 appears on the
 [Releases page](https://github.com/raven93939/Raven-Monitor/releases)
-with `RavenMonitor.exe` and the `RavenMonitor-v1.0.0-windows.zip`
+with `RavenMonitor.exe` and the `RavenMonitor-v1.0.2-windows.zip`
 (bundled PresentMon) attached, plus the separate Linux download
-`RavenMonitor-v1.0.0-linux.tar.gz` (a Linux binary, not a `.exe` —
+`RavenMonitor-v1.0.2-linux.tar.gz` (a Linux binary, not a `.exe` —
 no FPS tracking on Linux). You can also run either workflow
 manually from the repo's **Actions** tab (Run workflow) — that
 uploads the files as workflow artifacts without creating a release,
@@ -436,8 +441,13 @@ environment is activated (`.venv\Scripts\activate`) before running
 
 ## Changelog
 
-### v1.0.2 — Unreleased
+### v1.0.2 — 2026-12-06
 
+- Layout fix (from v1.0.1, first released here): the main content
+  now scrolls, the chart height is capped, and the Refresh / Pause /
+  FPS tracking rows are pinned to the bottom, so nothing is clipped
+  at the default 1180×980 window or in smaller windows. Long
+  system-overview lines now wrap instead of running off the edge.
 - Linux support: a separate Linux download
   (`RavenMonitor-v1.0.2-linux.tar.gz`, built by a new
   `build-linux.yml` workflow) containing a one-file Linux binary —
