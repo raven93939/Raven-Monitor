@@ -16,12 +16,14 @@ specs and graphs in one dark-themed desktop window, with a refreshed
 modern look: softer layered panels, a blue-to-sky gradient accent,
 and gradient-style fills under the charts.
 
+![Raven Monitor tracking a game on Windows — live FPS, frame time and hardware charts](docs/screenshot.png)
+
 ## Download (Windows)
 
 **No Python needed — just download and double-click:**
 
 1. Go to the [Releases page](https://github.com/raven93939/Raven-Monitor/releases)
-   and download `RavenMonitor-v1.0.2-windows.zip` (or the latest
+   and download `RavenMonitor-v1.3.2-windows.zip` (or the latest
    `RavenMonitor-v*-windows.zip`) from the latest release.
 2. Extract the zip anywhere, then double-click `RavenMonitor.exe`.
    That's it — FPS tracking works out of the box, because the zip
@@ -61,14 +63,14 @@ tracking needs PresentMon installed separately — put
 `.exe`. Linux uses a tar.gz with a Linux binary:**
 
 1. Go to the [Releases page](https://github.com/raven93939/Raven-Monitor/releases)
-   and download `RavenMonitor-v1.0.2-linux.tar.gz` (or the latest
+   and download `RavenMonitor-v1.3.2-linux.tar.gz` (or the latest
    `RavenMonitor-v*-linux.tar.gz`) from the latest release.
 2. Extract it anywhere, then run `./RavenMonitor` from a terminal
    (or double-click it in your file manager, if your desktop
    supports that). No install, no Python, no PresentMon needed.
 
 ```bash
-tar -xzf RavenMonitor-v1.0.2-linux.tar.gz
+tar -xzf RavenMonitor-v1.3.2-linux.tar.gz
 ./RavenMonitor
 ```
 
