@@ -1,7 +1,7 @@
 """Raven Monitor — tkinter + matplotlib user interface.
 
 Dark-themed live dashboard with a refreshed modern look: softer
-layered panels, a blue-to-sky gradient accent, and gradient-style
+layered panels, an emerald gradient accent, and gradient-style
 fills under the charts. All sensor reading is done by
 ``collector.Collector``; FPS tracking is done by ``fps.FpsTracker``
 (PresentMon on Windows). This module only displays values, draws
@@ -45,10 +45,21 @@ from .alerts import (
     Condition,
     default_alert_rules,
 )
+from .autostart import autostart_enabled, set_autostart
 from .collector import Collector, open_log_file, write_log_row
 from .compare import compare_sessions
-from .hotkey import DEFAULT_HOTKEY, HotkeyManager
+from .hotkey import DEFAULT_HOTKEY, DEFAULT_MINI_HOTKEY, HotkeyManager
+from .minimode import (
+    DEFAULT_MINI_CORNER,
+    DEFAULT_MINI_OPACITY,
+    MiniModeState,
+    MiniModeWindow,
+    available_metrics,
+    coerce_corner,
+)
+import raven_monitor.minimode as minimode_mod
 from .overlay import OverlayLayout, OverlayWindow
+import raven_monitor.overlay as overlay_mod
 from .processes import (
     PROCESS_REFRESH_SECONDS,
     SORT_CPU,
@@ -85,66 +96,115 @@ from .steam import (
     pick_game_exe,
 )
 from .share import render_share_card, share_text
+import raven_monitor.share as share_mod
+from .themes import (
+    AMBER,
+    DEFAULT_THEME,
+    GREEN,
+    PURPLE,
+    RED,
+    TEAL,
+    get_theme,
+    theme_names,
+)
 from .tray import TrayController, tray_available
+import raven_monitor.tray as tray_mod
 from .paths import project_root
 
 # ---------------------------------------------------------------------------
-# Theme — refreshed modern look (same layout, softer layered palette)
+# Theme — four colour schemes from one table (see themes.py).
 #
 # tkinter has no CSS: there are no true gradients, rounded corners or
 # drop shadows for frames. The modern feel here is therefore done with
-# what tkinter / matplotlib can actually do: a slightly lighter,
-# layered panel colour, a softer border, a blue-to-sky accent pair
-# (ACCENT -> ACCENT_SKY) used as a two-tone title and a 1-D gradient
-# bar drawn on a Canvas, per-metric top accents on the cards, and
-# layered alpha fills under the chart lines.
+# what tkinter / matplotlib can actually do: three depths of dark
+# charcoal (background < panel < card), soft borders, an accent pair
+# (ACCENT -> ACCENT_LIGHT) used as a two-tone title and a 1-D
+# gradient bar drawn on a Canvas, group colour-coding on the cards (a
+# left-edge strip and a tinted label per group — see
+# CARD_COLOURS), and layered alpha fills under the chart lines. Rounded corners were
+# tried and left out: tkinter frames are rectangles, and faking
+# rounded cards on a canvas would have made the hover effect and
+# the dynamic card layout fragile for no real gain — a clean flat
+# design with a clear depth hierarchy instead.
+#
+# The active theme's values live in the module constants below
+# (BG, PANEL, ...), which is what every widget builder in this
+# module reads. apply_theme(name) swaps them all at once — and
+# the copies in overlay.py, minimode.py, share.py and tray.py —
+# and the app then rebuilds the main window, so switching in
+# Settings applies instantly with no restart. Emerald is the
+# default; Sky is the original sky-blue scheme; Violet is
+# purple on near-black; Amber is warm gold on charcoal.
+#
+# Primary buttons carry the accent fill with DARK text (the
+# background colour): white text on a bright accent is only
+# ~1.9:1 contrast, dark text is ~9.9:1 on Emerald. The
+# per-metric colours stay distinguishable from the accent: GPU
+# lines are teal #2dd4bf, FPS stays bright green #3ddc84, temps
+# stay red / amber / orange, RAM purple and frame time fuchsia.
+# The card group colours (CARD_COLOURS) are a separate system
+# from the chart colours: a card's colour says which group it
+# belongs to, a chart line's colour says which line it is.
 # ---------------------------------------------------------------------------
 
-BG = "#151a21"
-PANEL = "#1e242e"
-PANEL_HOVER = "#252c38"
-PANEL_BORDER = "#323c4a"
-TEXT = "#eef1f6"
-MUTED = "#a3adb9"
-ACCENT = "#4da3ff"
-ACCENT_SKY = "#38bdf8"
-GREEN = "#3ddc84"
-AMBER = "#ffb020"
-RED = "#ff5c5c"
-PURPLE = "#b57edc"
+# The theme the module constants below describe (Emerald until
+# apply_theme is called, e.g. at startup from the saved setting).
+THEME_NAME = DEFAULT_THEME
+_ACTIVE_THEME = get_theme(DEFAULT_THEME)
+
+BG = _ACTIVE_THEME["bg"]
+PANEL = _ACTIVE_THEME["panel"]
+# Cards sit one step lighter than panels, so the window reads in
+# three depths: background < panel < card.
+CARD = _ACTIVE_THEME["card"]
+CARD_HOVER = _ACTIVE_THEME["card_hover"]
+PANEL_HOVER = _ACTIVE_THEME["panel_hover"]
+PANEL_BORDER = _ACTIVE_THEME["panel_border"]
+TEXT = _ACTIVE_THEME["text"]
+MUTED = _ACTIVE_THEME["muted"]
+ACCENT = _ACTIVE_THEME["accent"]
+ACCENT_LIGHT = _ACTIVE_THEME["accent_light"]
 
 CARD_FONT = ("Segoe UI", 10)
-# 15 pt, not 16: the longest values ("17.00 MB/s / 221.2 KB/s",
-# "7.52 / 7.7 GB (97 %)") were being clipped at the right edge of
-# their cards at 16 pt on the default window width.
-VALUE_FONT = ("Segoe UI", 15, "bold")
-TITLE_FONT = ("Segoe UI", 17, "bold")
+# Bottom control bars: the buttons are ttk.Buttons on the "clam"
+# theme (forced in _build_ui), because clam is Tk's own
+# cross-platform theme — it honours background, border colour and
+# padding identically on Windows and Linux, where the native
+# themes ignore most of those options. The raw tk.Buttons the
+# bars used to use ignored the ttk styles entirely, which is why
+# they rendered as flat, borderless text boxes in the platform
+# default font, with three different paddings across the rows.
+BTN_FONT = ("Segoe UI", 10)
+BTN_FONT_BOLD = ("Segoe UI", 10, "bold")
+# Disabled buttons keep a panel background and muted text, so a
+# greyed-out button still reads as a button rather than text.
+BTN_DISABLED_BG = _ACTIVE_THEME["btn_disabled_bg"]
+BTN_PRIMARY_DISABLED_BG = _ACTIVE_THEME["btn_primary_disabled_bg"]
+BTN_PRIMARY_DISABLED_FG = _ACTIVE_THEME["btn_primary_disabled_fg"]
+# 14 pt, not 15: the tighter cards below leave less room, and
+# 14 pt still keeps the longest values ("17.00 MB/s / 221.2 KB/s",
+# "7.52 / 7.7 GB (97 %)") fitting inside their cards at 1024x768
+# (see tests/test_cards_layout.py) while staying clearly dominant.
+VALUE_FONT = ("Segoe UI", 14, "bold")
+TITLE_FONT = ("Segoe UI", 18, "bold")
 SUBTITLE_FONT = ("Segoe UI", 9)
 
-# Top-accent colour for each stat card, matching its chart colour
-# where it has one, so cards and charts read as one system.
-CARD_COLOURS = {
-    "cpu": ACCENT,
-    "cpu_temp": RED,
-    "cpu_clock": ACCENT_SKY,
-    "cpu_cores": ACCENT,
-    "cpu_core_temp": RED,
-    "ram": PURPLE,
-    "gpu": GREEN,
-    "gpu_temp": AMBER,
-    "gpu_hotspot": "#ff8c42",
-    "gpu_vram": GREEN,
-    "gpu_clock": ACCENT_SKY,
-    "gpu_power": AMBER,
-    "gpu_fan": GREEN,
-    "disk": ACCENT,
-    "net": PURPLE,
-    "fps_now": GREEN,
-    "fps_avg": ACCENT_SKY,
-    "fps_low": AMBER,
-    "fps_low01": "#e879f9",
-    "fps_frame": PURPLE,
-}
+# Group colour for each stat card — the colour-coding the grid
+# is read by. A card's group is obvious at a glance from its
+# left-edge strip and its tinted label: CPU cards in the theme's
+# CPU colour, GPU cards in teal, system cards (RAM / disk /
+# network) in purple and FPS cards in green. Temperatures keep
+# their warning colours inside their group (red for CPU temps,
+# amber for GPU temp / power, orange for the GPU hotspot), so a
+# hot sensor still looks hot. The chart colours are a separate
+# system — eight chart lines need eight distinct colours, so
+# the frame-time chart stays fuchsia even though its card is
+# green like the rest of the FPS row. The overlay (overlay.py)
+# and Mini Mode (minimode.py) keep their own copies of this
+# map in step, so a box there shows the same colour for the
+# same metric. The map is mutated in place by apply_theme (never
+# rebound), so anything holding a reference to it stays valid.
+CARD_COLOURS = dict(_ACTIVE_THEME["card_colours"])
 
 
 def _hex_to_rgb(hex_colour: str) -> tuple[int, int, int]:
@@ -168,25 +228,36 @@ def _blend_hex(start: str, end: str, t: float) -> str:
 # frame-time chart plots the per-frame time (ms) of the most
 # recent frame each tick — the slow tail shows up as spikes, which
 # is exactly what a stutter looks like on a chart. It is fed by
-# the same PresentMon frame times as the FPS chart.
-CHARTS = [
-    ("cpu_percent", "CPU usage", "%", ACCENT, 100),
-    ("cpu_temp_c", "CPU temperature", "°C", RED, 100),
-    ("gpu_util_percent", "GPU usage", "%", GREEN, 100),
-    ("gpu_temp_c", "GPU temperature", "°C", AMBER, 100),
-    ("gpu_hotspot_c", "GPU hotspot", "°C", "#ff8c42", 100),
-    ("ram_percent", "RAM usage", "%", PURPLE, 100),
-    ("fps_current", "FPS", "FPS", GREEN, 240),
-    ("frame_time_ms", "Frame time", "ms", "#e879f9", 50),
-]
+# the same PresentMon frame times as the FPS chart. Colours come
+# from the active theme's chart_colours, so switching themes
+# re-colours the lines too.
+def _charts_for_theme(theme: dict) -> list:
+    colours = theme["chart_colours"]
+    charts = [
+        ("cpu_percent", "CPU usage", "%", colours["cpu_percent"], 100),
+        ("cpu_temp_c", "CPU temperature", "°C", colours["cpu_temp_c"], 100),
+        ("gpu_util_percent", "GPU usage", "%",
+         colours["gpu_util_percent"], 100),
+        ("gpu_temp_c", "GPU temperature", "°C",
+         colours["gpu_temp_c"], 100),
+        ("gpu_hotspot_c", "GPU hotspot", "°C",
+         colours["gpu_hotspot_c"], 100),
+        ("ram_percent", "RAM usage", "%", colours["ram_percent"], 100),
+        ("fps_current", "FPS", "FPS", colours["fps_current"], 240),
+        ("frame_time_ms", "Frame time", "ms",
+         colours["frame_time_ms"], 50),
+    ]
+    # On Linux there is no FPS tracking (no PresentMon), so the FPS
+    # chart and the frame-time chart are dropped from the chart list
+    # entirely — history, the chart grid and _redraw_charts all
+    # follow this list, so nothing else needs a special case for it.
+    if not FPS_SUPPORTED:
+        charts = [chart for chart in charts
+                  if chart[0] not in ("fps_current", "frame_time_ms")]
+    return charts
 
-# On Linux there is no FPS tracking (no PresentMon), so the FPS
-# chart and the frame-time chart are dropped from the chart list
-# entirely — history, the chart grid and _redraw_charts all
-# follow this list, so nothing else needs a special case for it.
-if not FPS_SUPPORTED:
-    CHARTS = [chart for chart in CHARTS
-              if chart[0] not in ("fps_current", "frame_time_ms")]
+
+CHARTS = _charts_for_theme(_ACTIVE_THEME)
 
 # Chart time windows, in seconds (the Settings choice labels are
 # the keys of CHART_WINDOWS in settings.py). The default is 60 s,
@@ -213,9 +284,70 @@ _CHART_BY_KEY = {c[0]: c[1:] for c in CHARTS}
 # window resize.
 _GRADIENT_STEPS = 120
 _GRADIENT_COLOURS = tuple(
-    _blend_hex(ACCENT, ACCENT_SKY, i / (_GRADIENT_STEPS - 1))
+    _blend_hex(ACCENT, ACCENT_LIGHT, i / (_GRADIENT_STEPS - 1))
     for i in range(_GRADIENT_STEPS)
 )
+
+
+def apply_theme(name: object) -> str:
+    """Swap the active theme to ``name``; returns the resolved name.
+
+    Unknown names fall back to Emerald. Updates every module
+    constant above (surfaces, accent, button greys), the card
+    group colours (mutated in place, so references stay valid),
+    the chart list and the gradient colours, the copies in
+    overlay.py / minimode.py / share.py / tray.py, and the
+    matplotlib colours (the next figure is built from them).
+    Headless-safe: it touches no widgets and needs no display —
+    the app rebuilds its windows afterwards (see
+    RavenMonitorApp._apply_theme). Widgets that already exist
+    keep their old colours until that rebuild.
+    """
+    global THEME_NAME, _ACTIVE_THEME
+    global BG, PANEL, CARD, CARD_HOVER, PANEL_HOVER, PANEL_BORDER
+    global TEXT, MUTED, ACCENT, ACCENT_LIGHT
+    global BTN_DISABLED_BG, BTN_PRIMARY_DISABLED_BG
+    global BTN_PRIMARY_DISABLED_FG, CHARTS, _CHART_BY_KEY
+    global _GRADIENT_COLOURS
+    resolved = name if isinstance(name, str) and name in theme_names() \
+        else DEFAULT_THEME
+    theme = get_theme(resolved)
+    THEME_NAME = resolved
+    _ACTIVE_THEME = theme
+    BG = theme["bg"]
+    PANEL = theme["panel"]
+    CARD = theme["card"]
+    CARD_HOVER = theme["card_hover"]
+    PANEL_HOVER = theme["panel_hover"]
+    PANEL_BORDER = theme["panel_border"]
+    TEXT = theme["text"]
+    MUTED = theme["muted"]
+    ACCENT = theme["accent"]
+    ACCENT_LIGHT = theme["accent_light"]
+    BTN_DISABLED_BG = theme["btn_disabled_bg"]
+    BTN_PRIMARY_DISABLED_BG = theme["btn_primary_disabled_bg"]
+    BTN_PRIMARY_DISABLED_FG = theme["btn_primary_disabled_fg"]
+    CARD_COLOURS.clear()
+    CARD_COLOURS.update(theme["card_colours"])
+    CHARTS = _charts_for_theme(theme)
+    _CHART_BY_KEY = {c[0]: c[1:] for c in CHARTS}
+    _GRADIENT_COLOURS = tuple(
+        _blend_hex(ACCENT, ACCENT_LIGHT, i / (_GRADIENT_STEPS - 1))
+        for i in range(_GRADIENT_STEPS))
+    overlay_mod.set_theme(theme)
+    minimode_mod.set_theme(theme)
+    share_mod.set_theme(theme)
+    tray_mod.set_theme(theme)
+    plt.rcParams.update({
+        "figure.facecolor": PANEL,
+        "axes.facecolor": PANEL,
+        "axes.edgecolor": PANEL_BORDER,
+        "axes.labelcolor": MUTED,
+        "xtick.color": MUTED,
+        "ytick.color": MUTED,
+        "text.color": TEXT,
+    })
+    return resolved
 
 # Blitting (see _redraw_charts): axis limits are only re-applied
 # when they move by more than these tolerances, so the cached
@@ -304,7 +436,7 @@ class RavenMonitorApp:
         self.collector = Collector(
             fps_tracker=FpsTracker() if FPS_SUPPORTED else None)
         self.fps_tracker = self.collector.fps_tracker
-        self._fps_btn: tk.Button | None = None
+        self._fps_btn: ttk.Button | None = None
         self._fps_entry: tk.Entry | None = None
         self.fps_target_var = tk.StringVar(value="")
         self._fps_status_var = tk.StringVar(
@@ -320,7 +452,7 @@ class RavenMonitorApp:
         # sessions.json history.
         self._session_recorder: SessionRecorder | None = None
         self._session_store = SessionStore()
-        self._session_btn: tk.Button | None = None
+        self._session_btn: ttk.Button | None = None
         # "Game detected?" prompt: asked at most once per app run.
         self._game_prompt_asked = False
 
@@ -373,6 +505,11 @@ class RavenMonitorApp:
         # many Configure events, and each must not queue another.
         self._chart_redraw_pending = False
         self._card_vars: dict[str, tk.StringVar] = {}
+        # One-line N/A reasons (see _na_reason): the label per
+        # card, and the reason last shown per card, so packing
+        # only changes when the reason changes.
+        self._card_notes: dict[str, tk.Label] = {}
+        self._card_note_last: dict[str, str | None] = {}
         self._overview_vars: dict[str, tk.StringVar] = {}
         self._status_var = tk.StringVar(value="● LIVE — updating every 1 s")
 
@@ -384,6 +521,16 @@ class RavenMonitorApp:
         _config = load_config(self._config_path)
         self._visibility: dict[str, bool] = _config["visible"]
         self._settings: dict = _config["settings"]
+        # Theme (Settings > "Colour theme"): applied before the
+        # UI is built, so the first paint is already in the right
+        # scheme. An unknown saved name falls back to Emerald
+        # (see apply_theme).
+        apply_theme(self._settings.get("theme", DEFAULT_THEME))
+        self._settings["theme"] = THEME_NAME
+        # Auto-start (Settings > "Start Raven Monitor when my PC
+        # starts"): the checkbox shows the truth — if the entry
+        # was removed outside the app, the setting follows it.
+        self._settings["auto_start"] = autostart_enabled()
         # Alert rules from the same config (built-in GPU/CPU rules
         # on first run, or migrated from the old threshold numbers
         # — see settings.py).
@@ -405,6 +552,25 @@ class RavenMonitorApp:
             _config.get("overlay"), FPS_SUPPORTED)
         self._overlay_window: OverlayWindow | None = None
         self._hotkey_manager: HotkeyManager | None = None
+        # Mini Mode (see minimode.py): the compact strip's saved
+        # metrics / position / opacity, the open strip (None
+        # while closed) and its own global hotkey manager (its
+        # own Win32 hotkey id, so it never interferes with the
+        # overlay's). Like the overlay it shows the latest
+        # sample from the main tick — it never samples itself.
+        self._mini_state = MiniModeState.from_dict(
+            _config.get("mini_mode"), FPS_SUPPORTED)
+        self._mini_window: MiniModeWindow | None = None
+        self._mini_hotkey_manager: HotkeyManager | None = None
+        # True while the strip is open because auto-show opened
+        # it for FPS tracking: only then does stopping tracking
+        # close it again (a strip the user opened themselves is
+        # never closed for them).
+        self._mini_auto_opened = False
+        # The Settings window, while open (None otherwise) — the
+        # theme switch rebuilds it so it repaints in the new
+        # scheme instead of keeping the old colours.
+        self._settings_window: tk.Toplevel | None = None
         self._latest_sample = None
         # Top processes (see processes.py): the cached listing and
         # the window showing it (None while closed).
@@ -414,8 +580,24 @@ class RavenMonitorApp:
         self._alerts_window: tk.Toplevel | None = None
         self._view_vars: dict[str, tk.BooleanVar] = {}
         self._card_frames: dict[str, tk.Frame] = {}
-        self._card_rows: list[tuple[tk.Frame, list[str]]] = []
+        # Main card grid (see _build_cards): one frame holding
+        # the 15 non-FPS cards on a 4-column grid, in display
+        # order (_card_order). The FPS cards live in their own
+        # row (_fps_row, _fps_keys) — five across, same height
+        # as the main cards. _apply_visibility re-grids the
+        # visible main cards row-major, so hiding cards reflows
+        # with no blank gaps, exactly as the old per-row packing
+        # did.
+        self._cards_grid: tk.Frame | None = None
+        self._card_order: list[str] = []
+        self._fps_row: tk.Frame | None = None
+        self._fps_keys: list[str] = []
         self._overview_frame: tk.Frame | None = None
+        # Main-window chrome, rebuilt by _rebuild_ui on a theme
+        # switch (see _apply_theme): the header frame, the scroll
+        # canvas + scrollbar, and the pinned bottom bar.
+        self._header_frame: tk.Frame | None = None
+        self._scrollbar: ttk.Scrollbar | None = None
         self._visible_chart_keys: tuple[str, ...] = tuple(
             visible_charts(self._visibility))
         self._view_body: tk.Frame | None = None
@@ -436,9 +618,11 @@ class RavenMonitorApp:
     def _save_config(self) -> bool:
         """Save visibility + feature settings + overlay layout."""
         layout = getattr(self, "_overlay_layout", None)
+        mini = getattr(self, "_mini_state", None)
         return save_config(
             self._visibility, self._settings, self._config_path,
-            overlay=layout.to_dict() if layout is not None else None)
+            overlay=layout.to_dict() if layout is not None else None,
+            mini_mode=mini.to_dict() if mini is not None else None)
 
     def _build_alert_banner(self) -> None:
         """Red alert banner under the header (hidden by default).
@@ -514,7 +698,11 @@ class RavenMonitorApp:
 
     # -- layout ------------------------------------------------------------
 
-    def _build_ui(self) -> None:
+    def _configure_styles(self) -> None:
+        """ttk styles for the active theme (called by _build_ui
+        and again by _rebuild_ui after a theme switch — the style
+        values are read from the module constants at call time,
+        so re-running this re-themes every ttk widget)."""
         style = ttk.Style()
         try:
             style.theme_use("clam")
@@ -525,18 +713,63 @@ class RavenMonitorApp:
         style.configure("TCheckbutton", background=BG, foreground=TEXT)
         style.configure("TOptionMenu", background=PANEL, foreground=TEXT)
         style.configure("TLabel", background=BG, foreground=TEXT)
+        style.configure("Treeview", background=PANEL, foreground=TEXT,
+                        fieldbackground=PANEL)
+        style.configure("Treeview.Heading", background=PANEL,
+                        foreground=TEXT)
+
+        # Bottom-bar buttons: one shared look for every button in
+        # the pinned controls, tools and FPS rows — same font and
+        # padding (so every button is the same height), a 1 px
+        # border in PANEL_BORDER, and a hover state. Primary
+        # actions (Pause, Start FPS tracking) carry the accent in
+        # bold dark text; everything else stays neutral.
+        style.configure("Bar.TButton", background=PANEL,
+                        foreground=TEXT, font=BTN_FONT,
+                        borderwidth=1, bordercolor=PANEL_BORDER,
+                        relief="flat", padding=(14, 6),
+                        focuscolor=PANEL_BORDER)
+        style.map("Bar.TButton",
+                  background=[("active", PANEL_HOVER),
+                              ("disabled", BTN_DISABLED_BG)],
+                  foreground=[("disabled", MUTED)])
+        style.configure("BarPrimary.TButton", background=ACCENT,
+                        foreground=BG, font=BTN_FONT_BOLD,
+                        borderwidth=1, bordercolor=ACCENT_LIGHT,
+                        relief="flat", padding=(14, 6),
+                        focuscolor=ACCENT_LIGHT)
+        style.map("BarPrimary.TButton",
+                  background=[("active", ACCENT_LIGHT),
+                              ("disabled", BTN_PRIMARY_DISABLED_BG)],
+                  foreground=[("disabled", BTN_PRIMARY_DISABLED_FG)])
+        style.configure("Bar.TCheckbutton", background=BG,
+                        foreground=TEXT, font=BTN_FONT)
+        style.map("Bar.TCheckbutton",
+                  foreground=[("disabled", MUTED)])
+        style.configure("Bar.TMenubutton", background=PANEL,
+                        foreground=TEXT, font=BTN_FONT,
+                        borderwidth=1, bordercolor=PANEL_BORDER,
+                        relief="flat", padding=(10, 5),
+                        focuscolor=PANEL_BORDER)
+        style.map("Bar.TMenubutton",
+                  background=[("active", PANEL_HOVER)],
+                  foreground=[("disabled", MUTED)])
+
+    def _build_ui(self) -> None:
+        self._configure_styles()
 
         header = tk.Frame(self.root, bg=BG)
-        header.pack(fill="x", padx=16, pady=(14, 2))
-        # Two-tone title: blue -> sky, echoing the preview's gradient
+        header.pack(fill="x", padx=16, pady=(16, 2))
+        self._header_frame = header
+        # Two-tone title: accent -> light accent, echoing the preview's gradient
         # title. tkinter text cannot itself be gradient-filled.
         tk.Label(header, text="Raven", font=TITLE_FONT,
                  bg=BG, fg=ACCENT).pack(side="left")
         tk.Label(header, text=" Monitor", font=TITLE_FONT,
-                 bg=BG, fg=ACCENT_SKY).pack(side="left")
+                 bg=BG, fg=ACCENT_LIGHT).pack(side="left")
         tk.Label(header, text="Real-time PC hardware monitor",
                  font=SUBTITLE_FONT, bg=BG, fg=MUTED).pack(
-                     side="left", padx=(12, 0), pady=(7, 0))
+                     side="left", padx=(12, 0), pady=(8, 0))
         # Pill-style uptime badge.
         uptime_badge = tk.Frame(header, bg=PANEL,
                                 highlightbackground=PANEL_BORDER,
@@ -545,13 +778,13 @@ class RavenMonitorApp:
         self._uptime_var = tk.StringVar(value="Uptime: —")
         tk.Label(uptime_badge, textvariable=self._uptime_var,
                  font=SUBTITLE_FONT, bg=PANEL, fg=MUTED).pack(
-                     padx=10, pady=3)
+                     padx=12, pady=4)
 
-        # Thin blue-to-sky gradient bar under the header, drawn on a
+        # Thin accent gradient bar under the header, drawn on a
         # Canvas (the closest tkinter gets to a CSS gradient).
-        self._gradient_bar = tk.Canvas(self.root, height=3, bg=BG,
+        self._gradient_bar = tk.Canvas(self.root, height=4, bg=BG,
                                        highlightthickness=0, bd=0)
-        self._gradient_bar.pack(fill="x", padx=16, pady=(6, 2))
+        self._gradient_bar.pack(fill="x", padx=16, pady=(8, 2))
         self._gradient_bar.bind("<Configure>",
                                 lambda _e: self._draw_gradient_bar())
         self._draw_gradient_bar()
@@ -575,6 +808,156 @@ class RavenMonitorApp:
         self._apply_visibility(save=False)
         self._update_scroll_region()
 
+    def _rebuild_ui(self) -> None:
+        """Destroy and rebuild the main window (theme switch).
+
+        Everything that lives on the app object survives: the
+        samples and chart history, the session recorder, the FPS
+        tracker, the alert engine, visibility and settings. Only
+        the widgets are rebuilt, from the (new) module theme
+        constants. The scroll position is kept, and the cards
+        are refreshed from the latest sample right away so no
+        label sits at "—". Open Toplevels (the Settings window,
+        dialogs) are not touched — Settings is reopened
+        separately by _apply_theme, and other dialogs read the
+        theme when they are next opened.
+        """
+        # The chart canvas holds a matplotlib figure: free it the
+        # same way _rebuild_charts does before its widgets die
+        # (destroying the canvas widget alone would leak the
+        # figure — see the v1.3.1 fix in _dispose_chart_canvas).
+        old_canvas = self.canvas
+        if self._canvas_widget is not None:
+            try:
+                self._canvas_widget.pack_forget()
+                self._canvas_widget.destroy()
+            except tk.TclError:
+                pass
+            self._canvas_widget = None
+        if self.fig is not None:
+            try:
+                plt.close(self.fig)
+            except Exception:
+                pass
+            self.fig = None
+        self.canvas = None
+        self._dispose_chart_canvas(old_canvas)
+        self._chart_bg = None
+        self._chart_bg_size = None
+        self._chart_limits = {}
+
+        # Scroll position, to restore after the rebuild.
+        try:
+            scroll_pos = self._scroll_canvas.yview()[0]
+        except Exception:
+            scroll_pos = 0.0
+
+        # Destroy the main window's own widgets — every Frame /
+        # Canvas packed into the root — but never a Toplevel
+        # (the Settings window and any open dialog outlive this).
+        for child in list(self.root.winfo_children()):
+            if child.winfo_class() != "Toplevel":
+                try:
+                    child.destroy()
+                except tk.TclError:
+                    pass
+        # The builders below recreate these; the old StringVars
+        # died with their widgets, so the "last value" caches
+        # must be cleared or _update_cards would think nothing
+        # changed and leave every new label at "—".
+        self._card_frames = {}
+        self._card_vars = {}
+        self._card_last = {}
+        self._card_notes = {}
+        self._card_note_last = {}
+        self._overview_vars = {}
+        self._view_vars = {}
+        self._cards_grid = None
+        self._fps_row = None
+        self._overview_frame = None
+        self._header_frame = None
+        self._scrollbar = None
+        self._scroll_canvas = None
+        self._scroll_inner = None
+        self._scroll_window = None
+        self._bottom_frame = None
+        self._gradient_bar = None
+        self._alert_banner = None
+        self._alert_resume_btn = None
+        self._charts_placeholder = None
+        self._view_body = None
+        self._view_toggle_btn = None
+        self._session_btn = None
+        self._fps_btn = None
+        self._fps_entry = None
+        self.root.configure(bg=BG)
+        self._build_ui()
+        self._apply_settings_to_ui()
+        try:
+            self._scroll_canvas.yview_moveto(scroll_pos)
+        except Exception:
+            pass
+        if self._latest_sample is not None:
+            try:
+                self._update_cards(self._latest_sample)
+            except Exception:
+                pass
+
+    def _apply_theme(self, name: str) -> None:
+        """Switch the colour theme, live, everywhere.
+
+        Applies the theme to every module (see apply_theme),
+        rebuilds the main window, reopens the overlay and Mini
+        Mode strips if they were open (their layout / position
+        is kept — only their colours change), redraws the tray
+        icon, and reopens the Settings window so it repaints in
+        the new scheme too. The Settings reopen is deferred
+        with after(0): the theme choice that triggered this runs
+        inside the Settings window, and destroying it from its
+        own callback would be unsafe.
+        """
+        resolved = apply_theme(name)
+        self._settings["theme"] = resolved
+        self._rebuild_ui()
+        if self._overlay_window is not None:
+            self._close_overlay()
+            self._toggle_overlay()
+        if self._mini_window is not None:
+            # _close_mini_mode clears the auto-opened flag (a
+            # strip closed by hand is not auto-shown again), so
+            # keep it across the theme reopen: the strip is still
+            # the one auto-show opened.
+            auto_opened = self._mini_auto_opened
+            self._close_mini_mode()
+            self._open_mini_mode()
+            self._mini_auto_opened = auto_opened
+        try:
+            self._tray.refresh_icon()
+        except Exception:
+            pass
+        if self._settings_window is not None:
+            window = self._settings_window
+            self._settings_window = None
+            self.root.after(0, lambda: self._reopen_settings(window))
+
+    def _reopen_settings(self, old_window) -> None:
+        """Close the old Settings window and open a fresh one.
+
+        Only used after a theme switch: the old window was
+        built in the previous scheme, and rebuilding it is the
+        only way to repaint it. A no-op when the old window is
+        already gone (the user closed it in the meantime).
+        """
+        try:
+            if old_window.winfo_exists():
+                old_window.destroy()
+        except Exception:
+            pass
+        try:
+            self._show_settings()
+        except Exception:
+            pass
+
     def _build_scroll_area(self) -> None:
         """Scrollable middle area (view panel, overview, cards, charts).
 
@@ -589,6 +972,7 @@ class RavenMonitorApp:
         scrollbar = ttk.Scrollbar(
             self.root, orient="vertical",
             command=self._scroll_canvas.yview)
+        self._scrollbar = scrollbar
         self._scroll_canvas.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
         self._scroll_canvas.pack(side="left", fill="both", expand=True)
@@ -673,7 +1057,7 @@ class RavenMonitorApp:
         return inner
 
     def _draw_gradient_bar(self) -> None:
-        """Paint a horizontal ACCENT -> ACCENT_SKY gradient on the bar."""
+        """Paint a horizontal ACCENT -> ACCENT_LIGHT gradient on the bar."""
         bar = self._gradient_bar
         width = bar.winfo_width()
         if width <= 1:
@@ -685,7 +1069,7 @@ class RavenMonitorApp:
         step_w = max(width / _GRADIENT_STEPS, 1)
         for i, colour in enumerate(_GRADIENT_COLOURS):
             bar.create_line(i * step_w, 0, (i + 1) * step_w, 0,
-                            fill=colour, width=3)
+                            fill=colour, width=4)
 
     # -- "Customise view" visibility toggles ---------------------------
     # A collapsible panel, collapsed by default so it adds no clutter
@@ -781,9 +1165,13 @@ class RavenMonitorApp:
     def _apply_visibility(self, save: bool = True) -> None:
         """Show/hide overview, cards and charts to match _visibility.
 
-        Cards: hidden cards are packed away and their row is hidden
-        when it has nothing left, so the remaining cards reflow with
-        no blank gaps. Charts: if the visible set changed, the
+        Main cards: the visible ones are re-gridded row-major
+        into the 4-column grid, so hiding cards reflows with no
+        blank gaps. FPS cards: packed into their own row the
+        same way. The grid and the FPS row themselves stay
+        packed (an empty one is forced to 1 px tall — see
+        _build_cards), so they can never be re-packed below the
+        charts. Charts: if the visible set changed, the
         figure is rebuilt with a grid sized to the visible charts;
         if none are visible the chart area shows a short note.
         """
@@ -793,23 +1181,41 @@ class RavenMonitorApp:
                 self._overview_frame.pack(fill="x", padx=16, pady=8)
             else:
                 self._overview_frame.pack_forget()
-        # Cards, row by row, in display order.
-        for row_frame, keys in self._card_rows:
-            visible_in_row = False
-            for key in keys:
+        # Main cards, re-gridded row-major in display order.
+        # The grid frame itself stays packed (see _build_cards):
+        # a grid-managed frame does not shrink when its slaves
+        # are forgotten — its requested height sticks — so an
+        # empty grid is forced to 1 px tall instead (height 0
+        # means "natural size" again when cards return).
+        if self._cards_grid is not None:
+            visible_main = [key for key in self._card_order
+                            if is_visible(self._visibility, key)]
+            for key in self._card_order:
+                frame = self._card_frames.get(key)
+                if frame is not None:
+                    frame.grid_forget()
+            for i, key in enumerate(visible_main):
+                frame = self._card_frames.get(key)
+                if frame is not None:
+                    frame.grid(row=i // 4, column=i % 4,
+                               sticky="nsew", padx=4, pady=4)
+            self._cards_grid.configure(
+                height=0 if visible_main else 1)
+        # FPS cards, packed into their own row (same 1 px rule
+        # for an empty row, so it never leaves a blank gap).
+        if self._fps_row is not None:
+            visible_fps = False
+            for key in self._fps_keys:
                 frame = self._card_frames.get(key)
                 if frame is None:
                     continue
                 if is_visible(self._visibility, key):
                     frame.pack(side="left", fill="both", expand=True,
-                               padx=5, pady=5)
-                    visible_in_row = True
+                               padx=4, pady=4)
+                    visible_fps = True
                 else:
                     frame.pack_forget()
-            if visible_in_row:
-                row_frame.pack(fill="x", padx=12)
-            else:
-                row_frame.pack_forget()
+            self._fps_row.configure(height=0 if visible_fps else 1)
         # Charts.
         new_keys = tuple(visible_charts(self._visibility))
         if new_keys != self._visible_chart_keys:
@@ -825,12 +1231,29 @@ class RavenMonitorApp:
     # config.json. The "Customise view" panel (cards/charts) stays
     # where it is — Settings links to it instead of duplicating it.
 
+    def _forget_settings_window(self, event, window) -> None:
+        """The Settings window was destroyed: forget the reference.
+
+        <Destroy> fires for every child widget too (the toplevel
+        is in each child's bindtags), so only the window itself
+        clears the reference — destroying a checkbox inside it
+        must not.
+        """
+        if event.widget is window:
+            self._settings_window = None
+
     def _show_settings(self) -> None:
         window = tk.Toplevel(self.root)
         window.title("Settings")
         window.configure(bg=BG)
         window.geometry("640x780")
         window.transient(self.root)
+        # Remembered so a theme switch can rebuild this window
+        # in the new scheme (see _apply_theme / _reopen_settings).
+        self._settings_window = window
+        window.bind("<Destroy>",
+                    lambda event: self._forget_settings_window(
+                        event, window))
         tk.Label(window, text="Settings", font=TITLE_FONT,
                  bg=BG, fg=TEXT).pack(anchor="w", padx=16, pady=(14, 2))
         tk.Label(window,
@@ -845,9 +1268,9 @@ class RavenMonitorApp:
         # at the bottom (Overlay, "What you see") used to be
         # clipped away entirely, along with the Close button.
         tk.Button(window, text="Close", command=window.destroy,
-                  bg=ACCENT, fg="#ffffff", relief="flat",
-                  padx=16, pady=6, activebackground=ACCENT_SKY,
-                  activeforeground="#ffffff").pack(side="bottom",
+                  bg=ACCENT, fg=BG, relief="flat",
+                  padx=16, pady=6, activebackground=ACCENT_LIGHT,
+                  activeforeground=BG).pack(side="bottom",
                                                   pady=(0, 14))
         # The inner frame is already placed inside the scroll
         # canvas by _scrollable_area — it is not packed here.
@@ -866,6 +1289,7 @@ class RavenMonitorApp:
             # overlay itself is on, and the key picker only while
             # the shortcut is on — grey them out otherwise, so the
             # window never offers a control that does nothing.
+            # Mini Mode's shortcut is greyed out the same way.
             overlay_on = bool(self._settings.get(
                 "overlay_enabled", True))
             hotkey_cb = widgets.get("overlay_hotkey_enabled_cb")
@@ -879,9 +1303,48 @@ class RavenMonitorApp:
                 hotkey_menu.configure(
                     state="normal"
                     if overlay_on and hotkey_on else "disabled")
+            mini_on = bool(self._settings.get(
+                "mini_enabled", True))
+            mini_hotkey_cb = widgets.get("mini_hotkey_enabled_cb")
+            if mini_hotkey_cb is not None:
+                mini_hotkey_cb.configure(
+                    state="normal" if mini_on else "disabled")
+            mini_hotkey_menu = widgets.get("mini_hotkey_menu")
+            if mini_hotkey_menu is not None:
+                mini_hotkey_on = bool(self._settings.get(
+                    "mini_hotkey_enabled", True))
+                mini_hotkey_menu.configure(
+                    state="normal"
+                    if mini_on and mini_hotkey_on else "disabled")
+            # Click-through, auto-show and the corner snap only
+            # mean something while Mini Mode itself is on.
+            for sub_key in ("mini_click_through_cb",
+                            "mini_auto_show_cb"):
+                sub_cb = widgets.get(sub_key)
+                if sub_cb is not None:
+                    sub_cb.configure(
+                        state="normal" if mini_on else "disabled")
+            corner_menu = widgets.get("mini_corner_menu")
+            if corner_menu is not None:
+                corner_menu.configure(
+                    state="normal" if mini_on else "disabled")
 
         def _on_bool(key: str, var: tk.BooleanVar) -> None:
-            self._settings[key] = bool(var.get())
+            wanted = bool(var.get())
+            if key == "auto_start":
+                # The checkbox is the entry itself: creating or
+                # removing it can fail (a locked registry, a
+                # read-only home), so a failure reverts the box
+                # and says so in the status line instead of
+                # saving a lie.
+                if not set_autostart(wanted):
+                    var.set(not wanted)
+                    self._settings[key] = not wanted
+                    self._status_var.set(
+                        "Could not change start-on-login — check "
+                        "the app can write to your startup list")
+                    return
+            self._settings[key] = wanted
             self._save_config()
             _sync()
             self._apply_settings_to_ui()
@@ -914,21 +1377,32 @@ class RavenMonitorApp:
                 return
             self._settings[key] = value
             self._save_config()
+            if key == "theme":
+                # Switching themes rebuilds the main window and
+                # reopens this Settings window in the new scheme
+                # (see _apply_theme) — _apply_settings_to_ui is
+                # not needed for it.
+                self._apply_theme(value)
+                return
             self._apply_settings_to_ui()
 
         groups: dict[str, list[dict]] = {}
         for entry in settings_for_platform():
             groups.setdefault(
-                "Alerts" if entry["key"].startswith("alert")
+                "Appearance" if entry["key"] == "theme"
+                else "Alerts" if entry["key"].startswith("alert")
                 else "Charts" if entry["key"] == "chart_window"
                 else "System tray" if entry["key"] == "tray_enabled"
+                else "Startup" if entry["key"] == "auto_start"
                 else "Sessions" if entry["key"] in (
                     "record_sessions", "show_session_summary",
                     "advisor_enabled")
                 else "Overlay" if entry["key"].startswith("overlay")
+                else "Mini Mode" if entry["key"].startswith("mini")
                 else "Game detection", []).append(entry)
-        order = ["Alerts", "Charts", "System tray", "Sessions",
-                 "Game detection", "Overlay"]
+        order = ["Appearance", "Alerts", "Charts", "System tray",
+                 "Startup", "Sessions", "Game detection", "Overlay",
+                 "Mini Mode"]
         for title in order:
             entries = groups.get(title)
             if not entries:
@@ -1024,6 +1498,25 @@ class RavenMonitorApp:
                          font=SUBTITLE_FONT, bg=PANEL, fg=AMBER,
                          wraplength=560, justify="left").pack(
                              anchor="w", padx=22, pady=(0, 6))
+            if title == "Mini Mode":
+                # Which cells the strip shows lives in its own
+                # picker — a row of checkboxes does not fit the
+                # one-setting-per-row shape of this window.
+                tk.Button(frame, text="Mini Mode metrics…",
+                          command=lambda: self._show_mini_metrics(window),
+                          bg=BG, fg=TEXT, relief="flat", padx=12, pady=4,
+                          activebackground=PANEL_HOVER,
+                          activeforeground=TEXT).pack(anchor="w", padx=4)
+            if title == "Mini Mode" and not FPS_SUPPORTED:
+                tk.Label(frame,
+                         text="On Linux there is no global shortcut — "
+                              "open and close Mini Mode with the Mini "
+                              "Mode button in the main window. The "
+                              "strip shows hardware readings only "
+                              "(no FPS), like the rest of the app.",
+                         font=SUBTITLE_FONT, bg=PANEL, fg=AMBER,
+                         wraplength=560, justify="left").pack(
+                             anchor="w", padx=22, pady=(0, 6))
 
         # What you see: Customise view stays where it is.
         view_frame = tk.LabelFrame(body, text="What you see",
@@ -1053,6 +1546,54 @@ class RavenMonitorApp:
         _sync()
         # The Close button is pinned to the bottom above, before
         # the scrollable body — see the top of this method.
+
+    def _show_mini_metrics(self, parent) -> None:
+        """Pick which cells the Mini Mode strip shows.
+
+        One checkbox per metric the platform offers (FPS cells
+        only on Windows). Changes apply immediately: the saved
+        list is updated, and an open strip rebuilds itself on
+        the spot. At least one cell always stays — the last
+        checked box cannot be unchecked.
+        """
+        window = tk.Toplevel(parent)
+        window.title("Mini Mode metrics")
+        window.configure(bg=BG)
+        window.geometry("340x400")
+        window.transient(parent)
+        tk.Label(window, text="Mini Mode metrics", font=TITLE_FONT,
+                 bg=BG, fg=TEXT).pack(anchor="w", padx=16, pady=(14, 2))
+        tk.Label(window,
+                 text="Choose what the strip shows. At least one "
+                      "metric stays on.",
+                 font=SUBTITLE_FONT, bg=BG, fg=MUTED, wraplength=300,
+                 justify="left").pack(anchor="w", padx=16, pady=(0, 8))
+        tk.Button(window, text="Close", command=window.destroy,
+                  bg=ACCENT, fg=BG, relief="flat",
+                  padx=16, pady=6, activebackground=ACCENT_LIGHT,
+                  activeforeground=BG).pack(side="bottom",
+                                                  pady=(0, 14))
+
+        def _on_toggle(key: str, var: tk.BooleanVar) -> None:
+            # toggle_metric refuses the last removal, so the box
+            # must match the state after the call, not the click.
+            self._mini_state.toggle_metric(key, FPS_SUPPORTED)
+            var.set(key in self._mini_state.metrics)
+            self._on_mini_changed(self._mini_state)
+            if self._mini_window is not None:
+                try:
+                    self._mini_window.rebuild()
+                except Exception:
+                    pass
+
+        for metric in available_metrics(FPS_SUPPORTED):
+            key = metric["key"]
+            var = tk.BooleanVar(value=key in self._mini_state.metrics)
+            tk.Checkbutton(window, text=metric["label"], variable=var,
+                           bg=BG, fg=TEXT, selectcolor=PANEL,
+                           activebackground=BG, activeforeground=TEXT,
+                           command=lambda k=key, v=var: _on_toggle(k, v)
+                           ).pack(anchor="w", padx=16)
 
     # -- alert rules ---------------------------------------------------------
     # The rule list and the rule editor (see alerts.py for the rule
@@ -1192,9 +1733,9 @@ class RavenMonitorApp:
         _refresh()
         # Buttons live in the frame pinned to the bottom above.
         tk.Button(buttons, text="Add rule", command=_add,
-                  bg=ACCENT, fg="#ffffff", relief="flat",
-                  padx=16, pady=6, activebackground=ACCENT_SKY,
-                  activeforeground="#ffffff").pack(side="left")
+                  bg=ACCENT, fg=BG, relief="flat",
+                  padx=16, pady=6, activebackground=ACCENT_LIGHT,
+                  activeforeground=BG).pack(side="left")
         tk.Button(buttons, text="Restore defaults",
                   command=_restore_defaults,
                   bg=PANEL, fg=TEXT, relief="flat",
@@ -1391,7 +1932,7 @@ class RavenMonitorApp:
                  font=("Segoe UI", 9, "bold")).pack(
                      anchor="w", pady=(10, 0))
         tk.Label(body, textvariable=preview_var,
-                 font=("Segoe UI", 10, "bold"), bg=BG, fg=ACCENT_SKY,
+                 font=("Segoe UI", 10, "bold"), bg=BG, fg=ACCENT_LIGHT,
                  wraplength=560, justify="left").pack(anchor="w")
 
         def _refresh_preview() -> None:
@@ -1486,9 +2027,9 @@ class RavenMonitorApp:
 
         # Buttons live in the frame pinned to the bottom above.
         tk.Button(buttons, text="Save rule", command=_save,
-                  bg=ACCENT, fg="#ffffff", relief="flat",
-                  padx=16, pady=6, activebackground=ACCENT_SKY,
-                  activeforeground="#ffffff").pack(side="left")
+                  bg=ACCENT, fg=BG, relief="flat",
+                  padx=16, pady=6, activebackground=ACCENT_LIGHT,
+                  activeforeground=BG).pack(side="left")
         tk.Button(buttons, text="Cancel", command=window.destroy,
                   bg=PANEL, fg=TEXT, relief="flat",
                   padx=16, pady=6, activebackground=PANEL_HOVER,
@@ -1588,7 +2129,85 @@ class RavenMonitorApp:
                 self._session_btn.configure(state=state)
             except tk.TclError:
                 pass
+        # An open Mini Mode strip follows the opacity setting at
+        # once (the number box clamps 70–100, see settings.py).
+        if self._mini_window is not None:
+            try:
+                self._mini_window.set_opacity(
+                    self._settings.get("mini_opacity",
+                                       DEFAULT_MINI_OPACITY))
+            except Exception:
+                pass
+            # Click-through and the corner snap follow their
+            # settings at once too, like opacity does. A drag
+            # switches the corner setting back to "custom"
+            # (see _on_mini_dragged), so a snapped strip is never
+            # yanked back to its corner after the user moved it.
+            try:
+                self._mini_window.set_click_through(bool(
+                    self._settings.get("mini_click_through", False)))
+            except Exception:
+                pass
+            corner = coerce_corner(self._settings.get(
+                "mini_corner", DEFAULT_MINI_CORNER))
+            if corner != "custom":
+                try:
+                    self._mini_window.snap_to_corner(corner)
+                except Exception:
+                    pass
         self._update_hotkey()
+        self._update_mini_hotkey()
+
+    def _update_mini_hotkey(self) -> None:
+        """Start / restart / stop the Mini Mode hotkey to match settings.
+
+        Mirrors _update_hotkey, but with Mini Mode's own key and
+        its own HotkeyManager (Win32 hotkey id 9002, so it never
+        interferes with the overlay's 9001). A failed
+        registration never raises — the reason goes in the status
+        line and the Mini Mode button still works.
+        """
+        wanted = (
+            FPS_SUPPORTED
+            and bool(self._settings.get("mini_enabled", True))
+            and bool(self._settings.get("mini_hotkey_enabled", True)))
+        hotkey = str(self._settings.get(
+            "mini_hotkey", DEFAULT_MINI_HOTKEY))
+        if not wanted:
+            self._stop_mini_hotkey()
+            return
+        current = self._mini_hotkey_manager
+        if (current is not None and current.registered
+                and current.hotkey == hotkey):
+            return  # already running with the right key
+        self._stop_mini_hotkey()
+        manager = HotkeyManager(hotkey, self._on_mini_hotkey_pressed,
+                                hotkey_id=9002)
+        ok, reason = manager.start()
+        if ok:
+            self._mini_hotkey_manager = manager
+        else:
+            self._mini_hotkey_manager = None
+            if hasattr(self, "_status_var"):
+                self._status_var.set(
+                    f"Mini Mode shortcut unavailable: {reason}")
+
+    def _stop_mini_hotkey(self) -> None:
+        """Stop the Mini Mode hotkey manager, if one is running."""
+        manager = self._mini_hotkey_manager
+        self._mini_hotkey_manager = None
+        if manager is not None:
+            try:
+                manager.stop()
+            except Exception:
+                pass
+
+    def _on_mini_hotkey_pressed(self) -> None:
+        """The Mini Mode hotkey fired (on its own thread)."""
+        try:
+            self.root.after(0, self._toggle_mini_mode)
+        except Exception:
+            pass
 
     def _update_hotkey(self) -> None:
         """Start / restart / stop the overlay hotkey to match settings.
@@ -1688,6 +2307,85 @@ class RavenMonitorApp:
         """A box was added, removed or dragged: save the layout."""
         self._overlay_layout = layout
         self._save_config()
+
+    # -- Mini Mode -------------------------------------------------------
+    # The compact always-on-top strip (see minimode.py): one row
+    # of metric cells, draggable anywhere, with its own global
+    # hotkey (Ctrl+Alt+M by default). Independent of the full
+    # overlay — either, both or neither can be open, and their
+    # hotkeys never interfere (separate Win32 hotkey ids).
+
+    def _toggle_mini_mode(self) -> None:
+        """Open Mini Mode, or close it if it is already open."""
+        if self._mini_window is not None:
+            self._close_mini_mode()
+            return
+        self._open_mini_mode()
+
+    def _open_mini_mode(self) -> None:
+        """Open the Mini Mode strip (no-op if already open)."""
+        if self._mini_window is not None:
+            return
+        if not self._settings.get("mini_enabled", True):
+            self._status_var.set("Mini Mode is switched off in Settings")
+            return
+        try:
+            self._mini_window = MiniModeWindow(
+                self.root, self._mini_state,
+                lambda: self._latest_sample,
+                self._on_mini_changed,
+                self._on_mini_closed,
+                opacity=self._settings.get(
+                    "mini_opacity", DEFAULT_MINI_OPACITY),
+                click_through=bool(self._settings.get(
+                    "mini_click_through", False)),
+                on_dragged=self._on_mini_dragged)
+            # A corner setting snaps the strip there on open;
+            # "custom" leaves it where it was dragged.
+            corner = coerce_corner(
+                self._settings.get("mini_corner", DEFAULT_MINI_CORNER))
+            if corner != "custom":
+                self._mini_window.snap_to_corner(corner)
+            self._status_var.set(
+                "Mini Mode open — drag the strip to move it")
+        except Exception as exc:
+            self._mini_window = None
+            self._status_var.set(f"Could not open Mini Mode: {exc}")
+
+    def _close_mini_mode(self) -> None:
+        """Close the Mini Mode strip (its close saves the position)."""
+        window = self._mini_window
+        self._mini_window = None
+        if window is not None:
+            try:
+                window.close()
+            except Exception:
+                pass
+
+    def _on_mini_closed(self) -> None:
+        """The Mini Mode strip was closed (button or ✕)."""
+        self._mini_window = None
+        # A strip the user closed by hand is not auto-shown
+        # again, and stopping tracking must not try to close a
+        # strip that is already gone.
+        self._mini_auto_opened = False
+        self._status_var.set("Mini Mode closed")
+
+    def _on_mini_changed(self, state: MiniModeState) -> None:
+        """The strip was dragged (or its metrics changed): save it."""
+        self._mini_state = state
+        self._save_config()
+
+    def _on_mini_dragged(self) -> None:
+        """The strip was dragged: it is no longer snapped to a corner.
+
+        The corner setting follows the truth — dragging switches
+        it back to "Where I dragged it" so Settings shows what
+        the strip is actually doing.
+        """
+        if self._settings.get("mini_corner") != "custom":
+            self._settings["mini_corner"] = "custom"
+            self._save_config()
 
     # -- top processes ---------------------------------------------------
     # Like Task Manager's Processes tab: the hungriest processes
@@ -1886,7 +2584,7 @@ class RavenMonitorApp:
         frame = tk.LabelFrame(self._scroll_inner, text="System overview",
                               bg=PANEL, fg=MUTED, bd=1,
                               relief="solid", highlightbackground=PANEL_BORDER,
-                              padx=8, pady=6)
+                              padx=10, pady=8)
         self._overview_frame = frame
         frame.pack(fill="x", padx=16, pady=8)
 
@@ -1922,70 +2620,134 @@ class RavenMonitorApp:
                      wraplength=900).grid(
                          row=i, column=1, sticky="w", padx=4, pady=1)
 
-    def _card(self, parent: tk.Frame, title: str, key: str) -> None:
+    def _card(self, parent: tk.Frame, title: str, key: str) -> tk.Frame:
+        """Build one stat card; the caller places it (grid or pack).
+
+        Colour-coding (see CARD_COLOURS): a 4 px strip down the
+        card's left edge in the card's group colour, and the label
+        tinted in the same colour — the group reads at a glance
+        without the clutter the old full-width coloured bar had.
+        Values stay white for readability. The strip is 4 px and
+        the text sits 8 px inside the content area, so the value
+        has the same room as the old 12 px padding gave it.
+        """
         accent = CARD_COLOURS.get(key, ACCENT)
-        frame = tk.Frame(parent, bg=PANEL, highlightbackground=PANEL_BORDER,
+        frame = tk.Frame(parent, bg=CARD, highlightbackground=PANEL_BORDER,
                          highlightthickness=1, bd=0)
         self._card_frames[key] = frame
-        frame.pack(side="left", fill="both", expand=True, padx=5, pady=5)
-        # Subtle gradient-style top accent in the card's metric colour.
-        tk.Frame(frame, bg=accent, height=3).pack(fill="x")
-        title_label = tk.Label(frame, text=title, font=("Segoe UI", 9),
-                               bg=PANEL, fg=MUTED)
-        title_label.pack(anchor="w", padx=12, pady=(10, 0))
+        tk.Frame(frame, bg=accent, width=4).pack(side="left", fill="y")
+        strip = frame.winfo_children()[0]
+        content = tk.Frame(frame, bg=CARD)
+        content.pack(side="left", fill="both", expand=True)
+        title_label = tk.Label(content, text=title, font=("Segoe UI", 9),
+                               bg=CARD, fg=accent)
+        title_label.pack(anchor="w", padx=8, pady=(8, 0))
         var = tk.StringVar(value="—")
         self._card_vars[key] = var
-        value_label = tk.Label(frame, textvariable=var, font=VALUE_FONT,
-                               bg=PANEL, fg=TEXT)
-        value_label.pack(anchor="w", padx=12, pady=(2, 10))
+        value_label = tk.Label(content, textvariable=var, font=VALUE_FONT,
+                               bg=CARD, fg=TEXT)
+        value_label.pack(anchor="w", padx=8, pady=(2, 8))
+        # Short plain-English reason shown only when the value is
+        # N/A (see _na_reason): "Needs LibreHardwareMonitor
+        # running" beats a bare N/A, and a card with a real value
+        # never shows this line — no extra clutter. The label is
+        # created now and packed only when a reason exists, so a
+        # card with no reason is exactly the height it was; a
+        # card with a reason grows by one small line.
+        note_label = tk.Label(content, text="", font=("Segoe UI", 8),
+                              bg=CARD, fg=MUTED)
+        self._card_notes[key] = note_label
         # Gentle hover lift (tkinter has no CSS hover/shadow, so this
         # just lightens the panel slightly while the pointer is over it).
-        hover_widgets = (frame, title_label, value_label)
+        # The strip keeps its group colour; everything else lightens.
+        # The strip is bound too: moving the pointer onto it would
+        # otherwise fire the frame's <Leave> with no matching
+        # <Enter>, and the card would flicker un-hovered.
+        hover_widgets = (frame, strip, content, title_label, value_label,
+                         note_label)
 
         def _on_enter(_event: object) -> None:
-            frame.configure(bg=PANEL_HOVER)
-            title_label.configure(bg=PANEL_HOVER)
-            value_label.configure(bg=PANEL_HOVER)
+            frame.configure(bg=CARD_HOVER)
+            content.configure(bg=CARD_HOVER)
+            title_label.configure(bg=CARD_HOVER)
+            value_label.configure(bg=CARD_HOVER)
+            note_label.configure(bg=CARD_HOVER)
 
         def _on_leave(_event: object) -> None:
-            frame.configure(bg=PANEL)
-            title_label.configure(bg=PANEL)
-            value_label.configure(bg=PANEL)
+            frame.configure(bg=CARD)
+            content.configure(bg=CARD)
+            title_label.configure(bg=CARD)
+            value_label.configure(bg=CARD)
+            note_label.configure(bg=CARD)
 
         for widget in hover_widgets:
             widget.bind("<Enter>", _on_enter)
             widget.bind("<Leave>", _on_leave)
+        return frame
 
     def _build_cards(self) -> None:
-        # Row 1: CPU. Row 2: CPU cores + RAM + GPU. Row 3: GPU
-        # hotspot + VRAM + clock + power. Row 4: GPU fan + disk /
-        # network. Row 5: FPS — Windows only. On Linux the FPS
-        # row is not built at all, so there are 15 cards, not 20.
-        rows = [
-            [("CPU usage", "cpu"), ("CPU temp", "cpu_temp"),
-             ("CPU clock", "cpu_clock"), ("CPU cores", "cpu_cores")],
-            [("CPU core temp", "cpu_core_temp"), ("RAM used", "ram"),
-             ("GPU usage", "gpu"), ("GPU temp", "gpu_temp")],
-            [("GPU hotspot", "gpu_hotspot"), ("GPU VRAM", "gpu_vram"),
-             ("GPU clock", "gpu_clock"), ("GPU power", "gpu_power")],
-            [("GPU fan", "gpu_fan"),
-             ("Disk read / write", "disk"), ("Network down / up", "net")],
+        # One 4-column grid for the 15 non-FPS cards, in the same
+        # order as before (CPU row; CPU core temp + RAM + GPU row;
+        # GPU hotspot + VRAM + clock + power row; GPU fan + disk /
+        # network row) — every card is one cell of the same grid,
+        # so every box is the same size. The four columns are one
+        # uniform group, so they stay identical widths at any
+        # window size. 15 cards do not fill 4x4: the last cell
+        # (bottom-right) stays empty. The FPS cards live in their
+        # own row below (Windows only): five across, same height
+        # as the main cards, a bit narrower — that is the
+        # "relatively" in "the same size". On Linux the FPS row
+        # is not built at all, so there are 15 cards, not 20.
+        # Placement is _apply_visibility's job (called at the end
+        # of _build_ui): it grids/packs the visible cards.
+        main = [
+            ("CPU usage", "cpu"), ("CPU temp", "cpu_temp"),
+            ("CPU clock", "cpu_clock"), ("CPU cores", "cpu_cores"),
+            ("CPU core temp", "cpu_core_temp"), ("RAM used", "ram"),
+            ("GPU usage", "gpu"), ("GPU temp", "gpu_temp"),
+            ("GPU hotspot", "gpu_hotspot"), ("GPU VRAM", "gpu_vram"),
+            ("GPU clock", "gpu_clock"), ("GPU power", "gpu_power"),
+            ("GPU fan", "gpu_fan"),
+            ("Disk read / write", "disk"), ("Network down / up", "net"),
         ]
+        self._cards_grid = tk.Frame(self._scroll_inner, bg=BG)
+        for col in range(4):
+            self._cards_grid.columnconfigure(
+                col, weight=1, uniform="cards")
+        # Packed here, before _build_charts packs the charts:
+        # the pack order in _scroll_inner is the display order,
+        # so the grid must be packed now, not later in
+        # _apply_visibility (which runs after the charts exist
+        # and would put the grid below them). It stays packed
+        # permanently — an empty grid is forced to 1 px tall by
+        # _apply_visibility instead of being hidden, so it can
+        # never be re-packed below the charts.
+        self._cards_grid.pack(fill="x", padx=16)
+        self._card_order = [key for _title, key in main]
+        for title, key in main:
+            self._card(self._cards_grid, title, key)
         if FPS_SUPPORTED:
-            rows.append(
-                [("FPS now", "fps_now"), ("Average FPS", "fps_avg"),
-                 ("1% Low FPS", "fps_low"),
-                 ("0.1% Low FPS", "fps_low01"),
-                 ("Frame time", "fps_frame")])
-        for row_keys in rows:
-            row = tk.Frame(self._scroll_inner, bg=BG)
-            row.pack(fill="x", padx=12)
-            keys = [key for _title, key in row_keys]
-            self._card_rows.append((row, keys))
-            for title, key in row_keys:
-                self._card(row, title, key)
+            fps = [("FPS now", "fps_now"), ("Average FPS", "fps_avg"),
+                   ("1% Low FPS", "fps_low"),
+                   ("0.1% Low FPS", "fps_low01"),
+                   ("Frame time", "fps_frame")]
+            self._fps_row = tk.Frame(self._scroll_inner, bg=BG)
+            self._fps_row.pack(fill="x", padx=16)
+            self._fps_keys = [key for _title, key in fps]
+            for title, key in fps:
+                self._card(self._fps_row, title, key)
 
     def _build_charts(self) -> None:
+        # Chart text in Segoe UI when it exists (Windows), so chart
+        # titles and labels match the app's typography; on systems
+        # without it (this Linux VM) matplotlib keeps its default
+        # DejaVu Sans and no "font not found" warning is raised.
+        try:
+            from matplotlib import font_manager
+            font_manager.findfont("Segoe UI", fallback_to_default=False)
+            plt.rcParams["font.family"] = "Segoe UI"
+        except Exception:
+            pass
         plt.rcParams.update({
             "figure.facecolor": PANEL,
             "axes.facecolor": PANEL,
@@ -2088,15 +2850,20 @@ class RavenMonitorApp:
 
         for key, ax in zip(visible, self.axes):
             title, unit, colour, ymax = by_key[key]
-            ax.set_title(title, fontsize=11, color=TEXT, pad=8)
+            ax.set_title(title, fontsize=11, color=TEXT, pad=10)
             ax.set_ylim(0, ymax)
             ax.set_xlim(0, self._history_seconds)
             ax.set_xlabel("seconds ago", fontsize=8)
             ax.set_ylabel(unit, fontsize=8)
-            ax.grid(True, color=PANEL_BORDER, linewidth=0.5, alpha=0.5)
-            for spine in ax.spines.values():
+            # Softer gridlines, and only the left/bottom spines:
+            # the top/right frame lines add visual weight without
+            # carrying any information.
+            ax.grid(True, color=PANEL_BORDER, linewidth=0.5, alpha=0.35)
+            ax.spines["top"].set_visible(False)
+            ax.spines["right"].set_visible(False)
+            for spine in (ax.spines["left"], ax.spines["bottom"]):
                 spine.set_color(PANEL_BORDER)
-                spine.set_linewidth(0.8)
+                spine.set_linewidth(0.7)
             ax.tick_params(labelsize=8)
             (line,) = ax.plot([], [], color=colour, linewidth=2.0)
             # Animated artists are skipped by a full figure draw:
@@ -2188,53 +2955,78 @@ class RavenMonitorApp:
         except Exception:
             pass
 
+    def _bar_button(self, parent, text, command, primary=False):
+        """One consistently styled button for the bottom bars.
+
+        A ttk.Button on the "Bar" styles (see _build_ui): same font
+        and padding everywhere, a 1 px border, hover and disabled
+        states. Primary actions get the accent style.
+        """
+        # ttk buttons default to a fixed width of 10 characters,
+        # which would make "Pause" as wide as "Clear history" and
+        # waste ~150 px across the row — width=0 sizes each
+        # button to its own text instead.
+        return ttk.Button(parent, text=text, command=command, width=0,
+                          style="BarPrimary.TButton" if primary
+                          else "Bar.TButton")
+
     def _build_controls(self) -> None:
         # Pinned to the bottom of the window (see _build_ui): these
         # bars are always visible, never scrolled away or clipped.
+        # A hairline divider separates the control bars from the
+        # scrolling content above, so the bottom reads as one
+        # distinct control area instead of loose widgets.
+        tk.Frame(self._bottom_frame, bg=PANEL_BORDER,
+                 height=1).pack(fill="x")
         bar = tk.Frame(self._bottom_frame, bg=BG)
-        bar.pack(fill="x", padx=16, pady=(6, 0))
+        bar.pack(fill="x", padx=16, pady=(8, 0))
 
-        tk.Label(bar, text="Refresh:", bg=BG, fg=MUTED).pack(side="left")
-        menu = tk.OptionMenu(bar, self.interval_s, 1, 2, 5,
-                             command=self._on_interval_change)
-        menu.configure(bg=PANEL, fg=TEXT, activebackground=PANEL_BORDER,
-                       highlightthickness=0)
-        menu.pack(side="left", padx=(4, 12))
-        tk.Label(bar, text="s", bg=BG, fg=MUTED).pack(side="left")
+        tk.Label(bar, text="Refresh:", bg=BG, fg=MUTED,
+                 font=BTN_FONT).pack(side="left")
+        menu = ttk.OptionMenu(bar, self.interval_s, 1, 2, 5,
+                              command=self._on_interval_change,
+                              style="Bar.TMenubutton")
+        # ttk menubuttons default to a fixed 10-character width
+        # (see _bar_button) — OptionMenu's constructor rejects a
+        # width option, so set it after construction instead.
+        try:
+            menu.configure(width=0)
+        except tk.TclError:
+            pass
+        menu.pack(side="left", padx=(4, 4))
+        try:
+            menu["menu"].configure(bg=PANEL, fg=TEXT,
+                                   activebackground=PANEL_HOVER,
+                                   activeforeground=TEXT)
+        except tk.TclError:
+            pass
+        tk.Label(bar, text="s", bg=BG, fg=MUTED,
+                 font=BTN_FONT).pack(side="left", padx=(0, 10))
 
-        self._pause_btn = tk.Button(bar, text="Pause", command=self._toggle_pause,
-                                    bg=ACCENT, fg="#ffffff", relief="flat",
-                                    padx=14, pady=6,
-                                    activebackground=ACCENT_SKY,
-                                    activeforeground="#ffffff")
-        self._pause_btn.pack(side="left", padx=8)
-        tk.Button(bar, text="Clear history", command=self._clear_history,
-                  bg=PANEL, fg=TEXT, relief="flat", padx=14, pady=6,
-                  activebackground=PANEL_HOVER,
-                  activeforeground=TEXT).pack(side="left")
+        self._pause_btn = self._bar_button(
+            bar, "Pause", self._toggle_pause, primary=True)
+        self._pause_btn.pack(side="left", padx=(0, 6))
+        self._bar_button(bar, "Clear history",
+                         self._clear_history).pack(side="left", padx=(0, 6))
         # Gaming sessions: hand-start one on any platform (this is
         # how Linux gets session summaries, since it has no FPS
         # tracking), and open the history of finished sessions.
-        self._session_btn = tk.Button(
-            bar, text="Start session", command=self._toggle_session,
-            bg=PANEL, fg=TEXT, relief="flat", padx=14, pady=6,
-            activebackground=PANEL_HOVER, activeforeground=TEXT)
-        self._session_btn.pack(side="left", padx=8)
-        tk.Button(bar, text="Sessions",
-                  command=self._show_session_history,
-                  bg=PANEL, fg=TEXT, relief="flat", padx=14, pady=6,
-                  activebackground=PANEL_HOVER,
-                  activeforeground=TEXT).pack(side="left")
-        tk.Button(bar, text="Settings",
-                  command=self._show_settings,
-                  bg=PANEL, fg=TEXT, relief="flat", padx=14, pady=6,
-                  activebackground=PANEL_HOVER,
-                  activeforeground=TEXT).pack(side="left", padx=8)
-        tk.Checkbutton(bar, text="Log to CSV", variable=self.logging_enabled,
-                       command=self._toggle_logging, bg=BG, fg=TEXT,
-                       selectcolor=PANEL, activebackground=BG).pack(
-                           side="left", padx=12)
+        self._session_btn = self._bar_button(
+            bar, "Start session", self._toggle_session)
+        self._session_btn.pack(side="left", padx=(0, 6))
+        self._bar_button(bar, "Sessions",
+                         self._show_session_history).pack(
+                             side="left", padx=(0, 6))
+        self._bar_button(bar, "Settings",
+                         self._show_settings).pack(side="left", padx=(0, 6))
+        ttk.Checkbutton(bar, text="Log to CSV",
+                        variable=self.logging_enabled,
+                        command=self._toggle_logging,
+                        style="Bar.TCheckbutton").pack(
+                            side="left", padx=(6, 0))
         # Pill-style status badge, matching the uptime badge above.
+        # Its padding matches the button height, so the badge sits
+        # on the same baseline as the buttons beside it.
         status_badge = tk.Frame(bar, bg=PANEL,
                                 highlightbackground=PANEL_BORDER,
                                 highlightthickness=1, bd=0)
@@ -2242,29 +3034,24 @@ class RavenMonitorApp:
         self._status_label = tk.Label(status_badge,
                                       textvariable=self._status_var, bg=PANEL,
                                       fg=GREEN, font=SUBTITLE_FONT)
-        self._status_label.pack(padx=10, pady=3)
+        self._status_label.pack(padx=10, pady=5)
 
         # -- Tools row -----------------------------------------------------
-        # Overlay, top processes and sensor details: all three open
-        # on demand and live on both platforms (the overlay shows
-        # hardware boxes only on Linux, like the rest of the app).
+        # Overlay, Mini Mode, top processes and sensor details:
+        # all open on demand and live on both platforms (the
+        # overlay and Mini Mode show hardware readings only on
+        # Linux, like the rest of the app).
         tools_bar = tk.Frame(self._bottom_frame, bg=BG)
-        tools_bar.pack(fill="x", padx=16, pady=(0, 2))
-        tk.Button(tools_bar, text="Overlay",
-                  command=self._toggle_overlay,
-                  bg=PANEL, fg=TEXT, relief="flat", padx=14, pady=4,
-                  activebackground=PANEL_HOVER,
-                  activeforeground=TEXT).pack(side="left", padx=(0, 8))
-        tk.Button(tools_bar, text="Processes",
-                  command=self._show_processes,
-                  bg=PANEL, fg=TEXT, relief="flat", padx=14, pady=4,
-                  activebackground=PANEL_HOVER,
-                  activeforeground=TEXT).pack(side="left", padx=(0, 8))
-        tk.Button(tools_bar, text="Sensor details",
-                  command=self._show_sensor_details,
-                  bg=PANEL, fg=TEXT, relief="flat", padx=14, pady=4,
-                  activebackground=PANEL_HOVER,
-                  activeforeground=TEXT).pack(side="left")
+        tools_bar.pack(fill="x", padx=16, pady=(2, 2))
+        self._bar_button(tools_bar, "Overlay",
+                         self._toggle_overlay).pack(side="left", padx=(0, 6))
+        self._bar_button(tools_bar, "Mini Mode",
+                         self._toggle_mini_mode).pack(
+                             side="left", padx=(0, 6))
+        self._bar_button(tools_bar, "Processes",
+                         self._show_processes).pack(side="left", padx=(0, 6))
+        self._bar_button(tools_bar, "Sensor details",
+                         self._show_sensor_details).pack(side="left")
         tk.Label(tools_bar,
                  text="Overlay shortcut: "
                       f"{self._settings.get('overlay_hotkey', DEFAULT_HOTKEY)}"
@@ -2282,31 +3069,28 @@ class RavenMonitorApp:
         fps_bar = tk.Frame(self._bottom_frame, bg=BG)
         fps_bar.pack(fill="x", padx=16, pady=(0, 12))
         tk.Label(fps_bar, text="Game / process:", bg=BG,
-                 fg=MUTED).pack(side="left")
+                 fg=MUTED, font=BTN_FONT).pack(side="left")
+        # A bordered entry with an accent focus ring, so the target
+        # field reads as a proper input instead of a flat box.
         self._fps_entry = tk.Entry(fps_bar,
                                    textvariable=self.fps_target_var,
                                    bg=PANEL, fg=TEXT, width=24,
-                                   relief="flat", insertbackground=TEXT)
-        self._fps_entry.pack(side="left", padx=(4, 6))
-        tk.Button(fps_bar, text="Detect", command=self._on_fps_detect,
-                  bg=PANEL, fg=TEXT, relief="flat", padx=10, pady=4,
-                  activebackground=PANEL_HOVER,
-                  activeforeground=TEXT).pack(side="left", padx=2)
-        tk.Button(fps_bar, text="Browse...", command=self._on_fps_browse,
-                  bg=PANEL, fg=TEXT, relief="flat", padx=10, pady=4,
-                  activebackground=PANEL_HOVER,
-                  activeforeground=TEXT).pack(side="left", padx=2)
-        tk.Button(fps_bar, text="Games", command=self._show_steam_games,
-                  bg=PANEL, fg=TEXT, relief="flat", padx=10, pady=4,
-                  activebackground=PANEL_HOVER,
-                  activeforeground=TEXT).pack(side="left", padx=2)
-        self._fps_btn = tk.Button(fps_bar, text="Start FPS tracking",
-                                  command=self._toggle_fps_tracking,
-                                  bg=ACCENT, fg="#ffffff", relief="flat",
-                                  padx=12, pady=4,
-                                  activebackground=ACCENT_SKY,
-                                  activeforeground="#ffffff")
-        self._fps_btn.pack(side="left", padx=6)
+                                   relief="flat", insertbackground=TEXT,
+                                   font=BTN_FONT, bd=0,
+                                   highlightthickness=1,
+                                   highlightbackground=PANEL_BORDER,
+                                   highlightcolor=ACCENT)
+        self._fps_entry.pack(side="left", padx=(4, 8))
+        self._bar_button(fps_bar, "Detect",
+                         self._on_fps_detect).pack(side="left", padx=(0, 6))
+        self._bar_button(fps_bar, "Browse...",
+                         self._on_fps_browse).pack(side="left", padx=(0, 6))
+        self._bar_button(fps_bar, "Games",
+                         self._show_steam_games).pack(side="left", padx=(0, 6))
+        self._fps_btn = self._bar_button(
+            fps_bar, "Start FPS tracking", self._toggle_fps_tracking,
+            primary=True)
+        self._fps_btn.pack(side="left", padx=(0, 6))
         tk.Label(fps_bar, textvariable=self._fps_status_var, bg=BG,
                  fg=MUTED, font=SUBTITLE_FONT).pack(side="left", padx=8)
 
@@ -2496,10 +3280,10 @@ class RavenMonitorApp:
         buttons = tk.Frame(window, bg=BG)
         buttons.pack(fill="x", padx=16, pady=(0, 12))
         tk.Button(buttons, text="Track this game", command=_select_game,
-                  bg=ACCENT, fg="#ffffff", relief="flat",
+                  bg=ACCENT, fg=BG, relief="flat",
                   padx=14, pady=6,
-                  activebackground=ACCENT_SKY,
-                  activeforeground="#ffffff").pack(side="left", padx=(0, 6))
+                  activebackground=ACCENT_LIGHT,
+                  activeforeground=BG).pack(side="left", padx=(0, 6))
         tk.Button(buttons, text="Close", command=window.destroy,
                   bg=PANEL, fg=TEXT, relief="flat", padx=14, pady=6,
                   activebackground=PANEL_HOVER,
@@ -2569,6 +3353,12 @@ class RavenMonitorApp:
             self._fps_status_var.set("FPS: stopped")
             # Ending tracking ends the session (and shows its summary).
             self._end_session()
+            # Auto-show (Settings > Mini Mode): a strip that was
+            # opened for this tracking session goes away with it —
+            # but never one the user opened themselves.
+            if self._mini_auto_opened:
+                self._mini_auto_opened = False
+                self._close_mini_mode()
             return
         target = self.fps_target_var.get().strip() or None
         if self.fps_tracker is None:
@@ -2580,6 +3370,15 @@ class RavenMonitorApp:
             # A session starts with tracking, so the summary covers
             # exactly the tracked game.
             self._start_session(self.fps_tracker.target)
+            # Auto-show: open the strip for this game when the
+            # setting is on (and Mini Mode itself is on). The
+            # flag remembers it was auto-opened, so stopping
+            # tracking closes it again.
+            if (self._settings.get("mini_auto_show", False)
+                    and self._settings.get("mini_enabled", True)
+                    and self._mini_window is None):
+                self._open_mini_mode()
+                self._mini_auto_opened = self._mini_window is not None
         else:
             self._fps_status_var.set(self.fps_tracker.status_message)
 
@@ -2763,9 +3562,9 @@ class RavenMonitorApp:
                   padx=16, pady=6, activebackground=PANEL_HOVER,
                   activeforeground=TEXT).pack(side="left")
         tk.Button(buttons, text="Close", command=window.destroy,
-                  bg=ACCENT, fg="#ffffff", relief="flat",
-                  padx=16, pady=6, activebackground=ACCENT_SKY,
-                  activeforeground="#ffffff").pack(side="right")
+                  bg=ACCENT, fg=BG, relief="flat",
+                  padx=16, pady=6, activebackground=ACCENT_LIGHT,
+                  activeforeground=BG).pack(side="right")
 
     def _show_session_history(self) -> None:
         """Past sessions window: view, share, or compare sessions.
@@ -2826,10 +3625,10 @@ class RavenMonitorApp:
             buttons.pack(fill="x", padx=16, pady=(0, 12))
             view_btn = tk.Button(buttons, text="View session",
                                  command=_view_selected,
-                                 bg=ACCENT, fg="#ffffff", relief="flat",
+                                 bg=ACCENT, fg=BG, relief="flat",
                                  padx=14, pady=6,
-                                 activebackground=ACCENT_SKY,
-                                 activeforeground="#ffffff")
+                                 activebackground=ACCENT_LIGHT,
+                                 activeforeground=BG)
             view_btn.pack(side="left", padx=(0, 6))
             share_btn = tk.Button(buttons, text="Share",
                                   command=_share_selected,
@@ -2877,9 +3676,9 @@ class RavenMonitorApp:
         # scrolls above it: the table is taller than the window,
         # and the Close button used to be squeezed away entirely.
         tk.Button(window, text="Close", command=window.destroy,
-                  bg=ACCENT, fg="#ffffff", relief="flat",
-                  padx=16, pady=6, activebackground=ACCENT_SKY,
-                  activeforeground="#ffffff").pack(side="bottom",
+                  bg=ACCENT, fg=BG, relief="flat",
+                  padx=16, pady=6, activebackground=ACCENT_LIGHT,
+                  activeforeground=BG).pack(side="bottom",
                                                   pady=(8, 14))
         body = self._scrollable_area(window)
         tk.Label(body,
@@ -2997,6 +3796,12 @@ class RavenMonitorApp:
                         self._overlay_window.update()
                     except Exception:
                         pass
+                # And the Mini Mode strip's cells, the same way.
+                if self._mini_window is not None:
+                    try:
+                        self._mini_window.update()
+                    except Exception:
+                        pass
                 # A running session records every tick.
                 if self._session_recorder is not None:
                     self._session_recorder.add_sample(sample)
@@ -3047,6 +3852,62 @@ class RavenMonitorApp:
                     self._end_session()
         self._after_id = self.root.after(
             self.interval_s.get() * 1000, self._tick)
+
+    def _na_reason(self, key: str, s) -> str | None:
+        """Why a card reads N/A, in plain English — or None.
+
+        Only real, checkable causes: FPS cards look at the
+        PresentMon tracker (missing, or not started yet, or
+        still collecting frames for the low percentiles), CPU
+        temperature on Windows comes only from
+        LibreHardwareMonitor, the GPU hotspot is not exposed by
+        NVIDIA, and per-core CPU temps do not exist on some
+        setups. Anything else is "Not reported on this setup" —
+        never a guess at a specific cause the app cannot see.
+        """
+        if key in ("fps_now", "fps_avg", "fps_low", "fps_low01",
+                   "fps_frame"):
+            tracker = self.fps_tracker
+            if tracker is None or not tracker.available:
+                return "PresentMon not found"
+            if not tracker.running:
+                return "Start FPS tracking"
+            # Tracking, but the number does not exist yet: the
+            # live stats need frames to arrive, and the low
+            # percentiles need enough of them (100 for 1% Low,
+            # 1,000 for 0.1% Low).
+            if key == "fps_now" and s.fps_current is None:
+                return "Waiting for frames"
+            if key == "fps_avg" and s.fps_avg is None:
+                return "Waiting for frames"
+            if key == "fps_frame" and s.frame_time_ms is None:
+                return "Waiting for frames"
+            try:
+                frames = tracker.stats().frames_total
+            except Exception:
+                return None
+            if key == "fps_low" and frames < 100:
+                return "Needs more frames"
+            if key == "fps_low01" and frames < 1000:
+                return "Needs more frames"
+            return None
+        if key == "cpu_temp":
+            if FPS_SUPPORTED:
+                return "Needs LibreHardwareMonitor running"
+            return "No CPU temperature sensor found"
+        if key == "cpu_core_temp":
+            if FPS_SUPPORTED:
+                return "Needs LibreHardwareMonitor running"
+            return "Not exposed on this setup"
+        if key == "gpu_hotspot":
+            vendor = s.gpu_vendor or (
+                self.collector.info.gpu_vendor
+                if getattr(self, "collector", None) is not None
+                else None)
+            if vendor == "NVIDIA":
+                return "Not exposed by NVIDIA"
+            return "Not reported on this setup"
+        return "Not reported on this setup"
 
     def _update_cards(self, s) -> None:
         # Only set a label when its text actually changed: setting
@@ -3111,6 +3972,24 @@ class RavenMonitorApp:
             _set("fps_low", fmt_fps(s.fps_1pct_low))
             _set("fps_low01", fmt_fps(s.fps_01pct_low))
             _set("fps_frame", fmt_frame_ms(s.frame_time_ms))
+        # N/A explanations: a card that reads N/A gets its reason
+        # in small muted text under the value; a card with a real
+        # value shows nothing extra. Packing only changes when
+        # the reason changes, so the layout does not thrash every
+        # tick — and a card only grows by the one line when it
+        # actually has something to explain.
+        for key, var in self._card_vars.items():
+            reason = self._na_reason(key, s) \
+                if var.get() == "N/A" else None
+            if self._card_note_last.get(key) != reason:
+                self._card_note_last[key] = reason
+                note = self._card_notes.get(key)
+                if note is not None:
+                    if reason:
+                        note.configure(text=reason)
+                        note.pack(anchor="w", padx=8, pady=(0, 6))
+                    else:
+                        note.pack_forget()
         self._uptime_var.set(f"Uptime: {fmt_uptime(s.uptime_seconds)}")
 
     def _append_history(self, s) -> None:
@@ -3239,9 +4118,9 @@ class RavenMonitorApp:
                 # without an image/clip-path hack.
                 self.fills[key] = [
                     ax.fill_between(xs, ys, 0, color=colour,
-                                    alpha=0.20, linewidth=0),
+                                    alpha=0.16, linewidth=0),
                     ax.fill_between(xs, ys, [y * 0.55 for y in ys],
-                                    color=colour, alpha=0.12, linewidth=0),
+                                    color=colour, alpha=0.08, linewidth=0),
                 ]
                 for fill in self.fills[key]:
                     fill.set_animated(True)
@@ -3358,12 +4237,15 @@ class RavenMonitorApp:
                 pass
             self._after_id = None
         self._tray.stop()
-        # The global hotkey must be unregistered before the app
-        # exits, and the overlay window closed (it is a separate
-        # top-level window — destroying the root would take it
-        # anyway, but closing it first also saves its layout).
+        # The global hotkeys must be unregistered before the app
+        # exits, and the overlay window and Mini Mode strip closed
+        # (they are separate top-level windows — destroying the
+        # root would take them anyway, but closing them first
+        # also saves their layout / position).
         self._stop_hotkey()
+        self._stop_mini_hotkey()
         self._close_overlay()
+        self._close_mini_mode()
         if self.fps_tracker is not None:
             try:
                 self.fps_tracker.stop()

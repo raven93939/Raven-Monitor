@@ -1,19 +1,26 @@
-"""Raven Monitor — global hotkey that opens / closes the overlay.
+"""Raven Monitor — global hotkeys that open / close the overlay
+and Mini Mode.
 
 Windows only, via Win32 ``RegisterHotKey`` through ctypes — no
 new dependency. On any other platform the manager reports
-unavailable and the app falls back to the in-app Overlay button
+unavailable and the app falls back to the in-app buttons
 (the Settings tab and the README say so).
 
-Why this default: Ctrl+Shift+O is AMD Software's overlay and
+Why these defaults: Ctrl+Shift+O is AMD Software's overlay and
 Shift+Tab is Steam's, so both were ruled out. Ctrl+Alt+O is
 not claimed by any common game or overlay, and is easy to
-press with one hand.
+press with one hand. Ctrl+Alt+M is the Mini Mode default for
+the same reason — no common game or overlay claims it — and
+it sits next to the overlay key on the keyboard.
 
 The hotkey never raises. If registration fails (another app
 already owns the combination, for example), the caller gets
 ``False`` and shows the reason in the status line — the app
 carries on with the in-app button.
+
+Two managers can run at once (overlay + Mini Mode): each gets
+its own Win32 hotkey id, so registering one never unregisters
+the other.
 """
 
 from __future__ import annotations
@@ -34,11 +41,26 @@ HOTKEY_CHOICES = (
 )
 DEFAULT_HOTKEY = "Ctrl+Alt+O"
 
+# Mini Mode's own list, for the same reasons. Kept separate
+# from HOTKEY_CHOICES so the two shortcuts can never be set to
+# the same key — each list only ever offers its own keys, and
+# parse_hotkey validates against the list it is given.
+MINI_HOTKEY_CHOICES = (
+    "Ctrl+Alt+M",
+    "Ctrl+Alt+N",
+    "Ctrl+Shift+F10",
+    "Ctrl+Alt+F10",
+)
+DEFAULT_MINI_HOTKEY = "Ctrl+Alt+M"
+
 # Virtual-key codes for the keys a hotkey can end with.
 _KEY_CODES = {
     "O": 0x4F,
     "R": 0x52,
+    "M": 0x4D,
+    "N": 0x4E,
     "F9": 0x78,
+    "F10": 0x79,
 }
 
 _MODIFIERS = {
@@ -48,16 +70,21 @@ _MODIFIERS = {
 }
 
 
-def parse_hotkey(text: str) -> tuple[int, int] | None:
+def parse_hotkey(text: str,
+                 choices: tuple[str, ...] = HOTKEY_CHOICES,
+                 ) -> tuple[int, int] | None:
     """Parse "Ctrl+Alt+O" into (modifiers, virtual-key code).
 
-    Returns None for anything not in :data:`HOTKEY_CHOICES`
-    (the Settings dropdown only ever offers those), so a stale
-    or hand-edited config value can never register a random key.
+    Returns None for anything not in ``choices`` (the Settings
+    dropdown only ever offers those), so a stale or hand-edited
+    config value can never register a random key. The overlay
+    validates against HOTKEY_CHOICES, Mini Mode against
+    MINI_HOTKEY_CHOICES — the two lists are disjoint, so the
+    shortcuts can never be set to the same key.
     """
     if not isinstance(text, str):
         return None
-    if text not in HOTKEY_CHOICES:
+    if text not in choices:
         return None
     parts = [part.strip() for part in text.split("+")]
     if len(parts) < 2 or parts[-1] not in _KEY_CODES:
@@ -73,9 +100,10 @@ def parse_hotkey(text: str) -> tuple[int, int] | None:
     return modifiers, _KEY_CODES[parts[-1]]
 
 
-def is_valid_hotkey(text: str) -> bool:
+def is_valid_hotkey(text: str,
+                    choices: tuple[str, ...] = HOTKEY_CHOICES) -> bool:
     """True if ``text`` is one of the keys the user may pick."""
-    return text in HOTKEY_CHOICES
+    return text in choices
 
 
 class HotkeyManager:
@@ -90,12 +118,16 @@ class HotkeyManager:
     Safe to call on any platform; never raises.
     """
 
-    def __init__(self, hotkey: str, callback) -> None:
+    def __init__(self, hotkey: str, callback,
+                 hotkey_id: int = 9001) -> None:
         self.hotkey = hotkey
         self.callback = callback
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
-        self._hotkey_id = 9001
+        # Each manager needs its own Win32 hotkey id: the overlay
+        # uses 9001, Mini Mode 9002. Two managers sharing one id
+        # would unregister each other.
+        self._hotkey_id = hotkey_id
         self.registered = False
         self.unavailable_reason: str | None = None
 
@@ -109,7 +141,7 @@ class HotkeyManager:
         if not self.available:
             self.unavailable_reason = (
                 "Global hotkeys are only available on Windows — "
-                "use the Overlay button instead.")
+                "use the button in the main window instead.")
             return False, self.unavailable_reason
         parsed = parse_hotkey(self.hotkey)
         if parsed is None:

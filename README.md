@@ -23,7 +23,7 @@ and gradient-style fills under the charts.
 **No Python needed — just download and double-click:**
 
 1. Go to the [Releases page](https://github.com/raven93939/Raven-Monitor/releases)
-   and download `RavenMonitor-v1.3.2-windows.zip` (or the latest
+   and download `RavenMonitor-v1.4.0-windows.zip` (or the latest
    `RavenMonitor-v*-windows.zip`) from the latest release.
 2. Extract the zip anywhere, then double-click `RavenMonitor.exe`.
    That's it — FPS tracking works out of the box, because the zip
@@ -63,14 +63,14 @@ tracking needs PresentMon installed separately — put
 `.exe`. Linux uses a tar.gz with a Linux binary:**
 
 1. Go to the [Releases page](https://github.com/raven93939/Raven-Monitor/releases)
-   and download `RavenMonitor-v1.3.2-linux.tar.gz` (or the latest
+   and download `RavenMonitor-v1.4.0-linux.tar.gz` (or the latest
    `RavenMonitor-v*-linux.tar.gz`) from the latest release.
 2. Extract it anywhere, then run `./RavenMonitor` from a terminal
    (or double-click it in your file manager, if your desktop
    supports that). No install, no Python, no PresentMon needed.
 
 ```bash
-tar -xzf RavenMonitor-v1.3.2-linux.tar.gz
+tar -xzf RavenMonitor-v1.4.0-linux.tar.gz
 ./RavenMonitor
 ```
 
@@ -112,6 +112,13 @@ or other Linux FPS replacement in this version.
   game while you play, opened with the **Overlay** button or a
   shortcut (Ctrl+Alt+O by default, Windows only). Your box layout
   is saved and restored (see "In-game overlay" below).
+- **Mini Mode** — a compact always-on-top strip (FPS, temperatures,
+  usage at a glance) that sits in a corner of the screen while
+  you play, like the Nvidia Overlay or Razer Cortex strip.
+  Opened with the **Mini Mode** button or a shortcut (Ctrl+Alt+M
+  by default, Windows only); drag it anywhere, pick which
+  metrics it shows and how see-through it is (see "Mini Mode"
+  below).
 - **Top processes** — a Task Manager-style list of the hungriest
   processes by CPU or memory, refreshing every 5 seconds (see
   "Top processes" below).
@@ -280,6 +287,10 @@ see" above for where it lives).
 | In-game overlay | On | Shows the small always-on-top overlay window with live readings while you play. Off hides it entirely (the **Overlay** button then says so instead of opening it). |
 | Overlay shortcut | On (Windows only) | Lets the shortcut below open and close the overlay at any time, even while you are in a game. Off means only the **Overlay** button works. |
 | Overlay shortcut key | Ctrl+Alt+O (Windows only) | The key combination that opens and closes the overlay. Ctrl+Alt+O is the default because Ctrl+Shift+O is taken by AMD Software and Shift+Tab is Steam's overlay shortcut. If another program already uses your pick, the app says so in the status line and the button still works. |
+| Mini Mode | On | Shows the small always-on-top strip with live readings (FPS, temperatures, usage) in a corner of the screen while you play. Off hides it entirely (the **Mini Mode** button then says so instead of opening it). |
+| Mini Mode shortcut | On (Windows only) | Lets the shortcut below open and close Mini Mode at any time, even while you are in a game. Off means only the **Mini Mode** button works. |
+| Mini Mode shortcut key | Ctrl+Alt+M (Windows only) | The key combination that opens and closes Mini Mode. Ctrl+Alt+M is the default because no common game or overlay claims it. If another program already uses your pick, the app says so in the status line and the button still works. |
+| Mini Mode opacity | 90% | How see-through the Mini Mode strip is: 100% is fully solid, 70% is the most transparent it goes, so the strip stays readable against a bright game. |
 
 Which cards and charts are shown is not in Settings — that stays
 in **Customise view** at the top of the main window, and the
@@ -393,6 +404,48 @@ anti-cheat systems. If your game runs in exclusive fullscreen,
 switch it to borderless windowed mode and the overlay will
 appear. The overlay reads the same live data as the main
 window; it does not sample anything twice.
+
+## Mini Mode
+
+Click **Mini Mode** in the tools bar (or press the shortcut) to
+open a small always-on-top strip — one row of readings, no
+boxes to manage — that sits in a corner of the screen while
+you play, in the style of the Nvidia Overlay or Razer Cortex
+strip. It shows FPS and frame time on Windows, plus GPU temp,
+CPU temp, GPU / CPU usage, RAM usage and GPU clock on both
+platforms.
+
+- **Move it** — drag the strip anywhere on screen. Its position
+  is saved to `config.json` automatically and restored next
+  time you open it.
+- **Choose what it shows** — Settings → Mini Mode →
+  **Mini Mode metrics…** opens a picker with one checkbox per
+  metric. At least one metric always stays on.
+- **How see-through it is** — Settings → Mini Mode opacity,
+  from 70% (most transparent) to 100% (fully solid). It never
+  goes below 70%, so the strip stays readable against a bright
+  game.
+- **Close it** — click the ✕ on the strip, the **Mini Mode**
+  button again, or the shortcut.
+
+**The shortcut** — Ctrl+Alt+M by default — opens and closes
+Mini Mode at any time, even while you are in a game. It is
+Windows-only, and you can change the key (or turn the shortcut
+off) in Settings → Mini Mode. Ctrl+Alt+M was chosen because no
+common game or overlay claims it, and it sits next to the
+overlay's Ctrl+Alt+O. The overlay and Mini Mode have separate
+shortcuts and separate hotkeys, so they never interfere: either,
+both or neither can be open. If another program already uses
+your chosen key, the app says so in the status line and the
+**Mini Mode** button keeps working. On Linux there is no global
+shortcut: use the **Mini Mode** button instead.
+
+**The same honest limitation as the overlay:** Mini Mode is a
+normal always-on-top window, so it shows over **borderless and
+windowed** games, but it **cannot draw over exclusive-fullscreen
+games**. Switch the game to borderless windowed mode and it
+appears. Like the overlay, it reads the same live data as the
+main window; it does not sample anything twice.
 
 ## Top processes
 
@@ -754,6 +807,7 @@ All thresholds are named constants at the top of
 | GPU hotspot | Yes, with LibreHardwareMonitor (NVIDIA: **N/A** — `nvidia-smi` has no hotspot field) | AMD only (`amd-smi` / `rocm-smi` junction); NVIDIA and Intel: **N/A** |
 | Min / average / max per sensor (Sensor details) | Yes | Yes |
 | In-game overlay | Yes — hardware + FPS boxes; global shortcut Ctrl+Alt+O | Yes — hardware boxes only, no FPS; no global shortcut (use the **Overlay** button) |
+| Mini Mode | Yes — hardware + FPS cells; global shortcut Ctrl+Alt+M | Yes — hardware cells only, no FPS; no global shortcut (use the **Mini Mode** button) |
 | Top processes | Yes | Yes |
 | GPU (NVIDIA, via `nvidia-smi`) | Yes | Yes, if `nvidia-smi` is installed |
 | GPU (AMD, via `amd-smi` / `rocm-smi`) | Via LibreHardwareMonitor (see above) | Yes, if `amd-smi` / `rocm-smi` is installed |
@@ -789,7 +843,8 @@ Raven-Monitor/
 │   ├── __init__.py
 │   ├── collector.py           # All sensor reading (psutil, vendor GPU tools, WMI)
 │   ├── overlay.py             # In-game overlay: draggable metric boxes, layout save/load
-│   ├── hotkey.py              # Global overlay shortcut (Win32 RegisterHotKey, Windows only)
+│   ├── minimode.py            # Mini Mode: compact always-on-top strip, metrics / position / opacity
+│   ├── hotkey.py              # Global shortcuts (Win32 RegisterHotKey, Windows only)
 │   ├── processes.py           # Top processes: cached, throttled listing (psutil only)
 │   ├── fps.py                 # FPS tracking via PresentMon (Windows)
 │   ├── steam.py               # Steam library detection: VDF parsing, installed games, exe picking
@@ -890,6 +945,165 @@ environment is activated (`.venv\Scripts\activate`) before running
 `pip install -r requirements.txt`.
 
 ## Changelog
+
+### v1.4.0 — 2026-12-06
+
+- **Theme picker:** the emerald scheme is no longer the only
+  look — Settings now has a "Colour theme" choice with four
+  themes, and switching applies instantly everywhere (main
+  window, overlay, Mini Mode, tray icon, share card, dialogs)
+  with no restart, and is remembered. **Emerald** is the
+  default green; **Sky** is the original sky-blue-on-slate
+  scheme; **Violet** is purple on near-black; **Amber** is
+  warm gold on charcoal. Every theme keeps readable contrast
+  (checked by calculation and locked in by tests), and each
+  one carries its own card group colours and chart colours.
+  The Violet theme is the flat version of the purple mock-up
+  shown earlier — tkinter frames cannot do a gradient
+  background as a flat fill, so it ships as near-black
+  instead of the black-to-grey gradient.
+- **N/A explanations on cards:** when a card reads N/A it now
+  says why, in small muted text under the value — for
+  example CPU temp reads "Needs LibreHardwareMonitor
+  running" on Windows (or "No CPU temperature sensor found"
+  where there is no sensor at all), GPU hotspot reads "Not
+  exposed by NVIDIA", FPS cards read "PresentMon not found",
+  and per-core temps read "Not exposed on this setup" where
+  the platform does not expose them. The reason is always the
+  real one the app already knows — never guessed. Cards with
+  a real value are unchanged, with no extra line at all, and
+  a card with a note grows by exactly that one line so
+  nothing is clipped at 1180x980, 1280x800 or 1024x768.
+- **Auto-start on PC launch:** a new "Start Raven Monitor
+  when my PC starts" checkbox in Settings. On Windows it
+  adds an entry to your own startup list (HKCU Run key, no
+  admin needed, pointing at the installed exe); on Linux it
+  writes `~/.config/autostart/raven-monitor.desktop`.
+  Unchecking removes it again, and toggling repeatedly never
+  creates duplicates. The checkbox always shows the truth —
+  if the entry was removed outside the app, it shows off.
+  The Linux path is fully tested; the Windows registry path
+  is implemented the standard way but has not been tested on
+  a real Windows machine yet.
+- **Mini Mode, improved:** the strip is now more like the
+  Nvidia Overlay / Razer Cortex strip it was modelled on.
+  FPS is the hero — first, wider and in a much larger font,
+  with the other metrics smaller and dimmer beside it — the
+  strip is shorter (48 px) with less padding and thin
+  dividers between metrics. Settings now offers corner-snap
+  presets (top-left, top-right, bottom-left, bottom-right)
+  alongside free dragging — dragging the strip yourself
+  switches it back to "Where I dragged it". There is also an
+  optional click-through mode on Windows (the strip stops
+  catching mouse clicks, so it never gets in the way of the
+  game; off by default) and an option to show Mini Mode
+  automatically when FPS tracking starts and hide it again
+  when tracking stops (off by default). Everything Mini Mode
+  already had is kept: metric picker, remembered position,
+  opacity, hotkey, and independence from the full overlay.
+- **Visual refresh — emerald colour scheme:** the whole app has
+  had a polish pass, same layout, same controls, just a more
+  modern look — and a new colour scheme. The palette is now
+  three depths of dark green-tinted charcoal — background,
+  panel, card — with an emerald accent, so the window reads
+  with a clear hierarchy instead of one flat dark surface;
+  borders are softer, the title is a touch larger, and every
+  section is aligned to the same 16 px edge. Cards are evenly
+  padded inside, and the charts are cleaner: softer
+  gridlines, only the left and bottom frame lines, softer
+  gradient fills, and chart text in Segoe UI where the font
+  exists (Windows) so it matches the rest of the app. The
+  chart colours were reworked to match: CPU in emerald, GPU in
+  teal, FPS in bright green, temps in red / amber / orange, RAM
+  in purple, frame time in fuchsia — every metric still clearly
+  distinguishable. The cards are colour-coded by group too (see
+  below). Primary
+  buttons carry the emerald fill with dark text, which reads
+  far better than white on emerald. The overlay boxes, Mini
+  Mode strip, shareable session card and tray icon all use the
+  same new colours, so everything matches. Rounded corners
+  were tried and left out: tkinter frames are rectangles, and
+  faking rounded cards would have made the hover effect and
+  the card layout fragile for no real gain. A new test suite
+  (tests/test_theme.py, 66 checks) locks the palette, fonts,
+  contrast and chart styling in. The main README screenshot
+  was retaken for this release in the new format.
+- **Uniform card grid and colour-coding:** the stat cards were
+  uneven — rows of 4, 4, 4 and 3, so Disk and Network were a
+  third of the window wide, and the FPS row was five narrower
+  cards — and their colour-coding was a small segment that was
+  easy to miss. All 15 non-FPS cards now sit on one 4-column
+  grid, so every box is the same size, and the five FPS cards
+  sit in their own row below, the same height and a bit
+  narrower. Each card's group is now obvious: a coloured strip
+  down its left edge and its label tinted in the same colour —
+  CPU cards emerald, GPU cards teal, system cards (RAM, disk,
+  network) purple, FPS cards green — with temperatures keeping
+  their red / amber / orange warning colours, so a hot sensor
+  still looks hot. The overlay boxes and Mini Mode cells use
+  the same colours, so a metric shows the same colour
+  everywhere. Nothing was removed, hidden, reordered or
+  renamed — same cards, same labels, same order — and the
+  longest values still fit inside their cards at 1024x768. The
+  cards keep the compact sizing from the earlier polish pass in
+  this release (shorter cards, tighter padding, 14 pt values,
+  8 px gaps). Two
+  honest notes: 15 cards do not fill a 4x4 grid, so the last
+  cell (bottom-right) stays empty; and a 5-column grid for all
+  20 cards was ruled out first, because the longest values
+  need ~223 px of card and a 5-column card at 1024x768 is only
+  ~187 px wide — values would have had to shrink or lose half
+  their meaning. A new test suite (tests/test_cards_layout.py,
+  25 checks) locks the uniform grid and the colour-coding in,
+  including a no-clipping check at 1180x980, 1280x800 and
+  1024x768, and a regression check that the grid always sits
+  above the charts.
+- **Mini Mode:** a compact always-on-top strip in the style of
+  the Nvidia Overlay or Razer Cortex strip — one row of live
+  readings (FPS and frame time on Windows; GPU temp, CPU temp,
+  GPU / CPU usage, RAM and GPU clock on both platforms) that
+  sits in a corner of the screen while you play. It is
+  deliberately simpler than the full overlay: no boxes to add
+  or drag around inside a window, just the essentials at a
+  glance. Open it with the new **Mini Mode** button in the
+  tools bar or with the shortcut **Ctrl+Alt+M** by default
+  (Windows only; change the key or turn the shortcut off in
+  Settings → Mini Mode). Drag the strip anywhere and its
+  position is saved; pick which metrics it shows from
+  **Mini Mode metrics…** in Settings; set how see-through it
+  is from 70% to 100% opacity. The overlay and Mini Mode are
+  independent — either, both or neither can be open — and
+  their shortcuts never interfere (separate keys, separate
+  hotkeys). The same honest limitation as the overlay applies:
+  the strip shows over borderless and windowed games but
+  cannot draw over exclusive-fullscreen games, so switch the
+  game to borderless windowed mode. A new test suite
+  (tests/test_minimode.py, 93 checks) covers the strip's
+  metrics, position, opacity, hotkeys and settings round-trip,
+  including its window under Xvfb.
+
+Also in this release — the button restyle built as v1.3.3,
+never released separately:
+
+- **Restyled the bottom control bars:** the buttons at the
+  bottom of the window (Refresh / Pause / Clear history / Start
+  session / Sessions / Settings, Overlay / Processes / Sensor
+  details, and Detect / Browse... / Games / Start FPS tracking)
+  used to be plain flat boxes in the platform default font,
+  with three different paddings and uneven gaps between them,
+  so they read as a row of mismatched text boxes. They are now
+  one consistent set: the same font and padding on every button
+  (so every button is the same height), a 1 px border, a hover
+  state, and a clear hierarchy — Pause and Start FPS tracking
+  carry the emerald accent, the rest stay neutral — with a
+  hairline divider separating the bars from the charts above.
+  The refresh interval is now a matching dropdown button, the
+  game/process field has a bordered focus ring, and the LIVE
+  status sits in a pill the same height as the buttons. Nothing
+  moved, nothing was renamed, and every button does exactly
+  what it did before. A new test suite (tests/test_controls.py,
+  102 checks) covers the bars at 1180×980, 1280×800 and
+  1024×768, including hover, disabled and clicked states.
 
 ### v1.3.2 — 2026-12-06
 

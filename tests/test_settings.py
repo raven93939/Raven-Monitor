@@ -67,6 +67,16 @@ def main():
     check("summary popup on by default",
           defaults["show_session_summary"] is True)
     check("advisor on by default", defaults["advisor_enabled"] is True)
+    check("theme defaults to Emerald",
+          defaults["theme"] == "Emerald")
+    check("auto-start off by default",
+          defaults["auto_start"] is False)
+    check("mini click-through off by default",
+          defaults["mini_click_through"] is False)
+    check("mini auto-show off by default",
+          defaults["mini_auto_show"] is False)
+    check("mini corner defaults to where it was dragged",
+          defaults["mini_corner"] == "Where I dragged it")
 
     # -- platform filtering --------------------------------------------
     keys = [entry["key"] for entry in settings_for_platform()]
@@ -74,6 +84,13 @@ def main():
           "game_prompt_enabled" not in keys)
     check("alerts present on Linux", "alerts_enabled" in keys)
     check("tray present on Linux", "tray_enabled" in keys)
+    check("theme offered on Linux", "theme" in keys)
+    check("auto-start offered on Linux", "auto_start" in keys)
+    check("mini corner offered on Linux", "mini_corner" in keys)
+    check("mini click-through hidden on Linux",
+          "mini_click_through" not in keys)
+    check("mini auto-show hidden on Linux (FPS is Windows-only)",
+          "mini_auto_show" not in keys)
 
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "config.json")
@@ -125,6 +142,26 @@ def main():
               normalise_settings(
                   {"settings": {"chart_window": "30 minutes"}}
               )["chart_window"] == "30 minutes")
+        check("a listed theme is kept",
+              normalise_settings(
+                  {"settings": {"theme": "Violet"}}
+              )["theme"] == "Violet")
+        check("an unlisted theme falls back to Emerald",
+              normalise_settings(
+                  {"settings": {"theme": "Neon"}}
+              )["theme"] == "Emerald")
+        check("a listed mini corner is kept",
+              normalise_settings(
+                  {"settings": {"mini_corner": "Top-right"}}
+              )["mini_corner"] == "Top-right")
+        check("an unlisted mini corner falls back to dragged",
+              normalise_settings(
+                  {"settings": {"mini_corner": "Middle"}}
+              )["mini_corner"] == "Where I dragged it")
+        check("auto-start bool is stored",
+              normalise_settings(
+                  {"settings": {"auto_start": True}}
+              )["auto_start"] is True)
         check("non-dict settings fall back to defaults",
               normalise_settings({"settings": "nope"}) == defaults)
         check("non-dict input falls back to defaults",

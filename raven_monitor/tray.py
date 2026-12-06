@@ -20,7 +20,7 @@ thread — tkinter widgets must never be touched from the tray
 thread.
 
 The icon itself is drawn with PIL (already a dependency via
-matplotlib): a dark rounded square with a sky-blue monitor
+matplotlib): a dark rounded square with an emerald monitor
 glyph, in the app's own colours. No icon file is needed.
 """
 
@@ -38,24 +38,47 @@ def tray_available() -> bool:
     return _pystray is not None
 
 
+# Icon colours, kept in step with the active theme (see
+# themes.py): dark background, accent monitor glyph.
+_ICON_BG = (11, 18, 16)
+_ICON_ACCENT = (52, 211, 153)
+
+
+def set_theme(theme: dict) -> None:
+    """Apply a theme dict (see themes.py) to the icon colours.
+
+    The icon itself is redrawn by refresh_icon() on the
+    controller; this just updates the colours it draws with.
+    """
+    global _ICON_BG, _ICON_ACCENT
+
+    def _rgb(hex_colour: str) -> tuple[int, int, int]:
+        hex_colour = hex_colour.lstrip("#")
+        return tuple(int(hex_colour[i:i + 2], 16) for i in (0, 2, 4))
+
+    _ICON_BG = _rgb(theme["bg"])
+    _ICON_ACCENT = _rgb(theme["accent"])
+
+
 def make_icon_image(size: int = 64):
     """PIL image for the tray icon: dark square, monitor glyph."""
     from PIL import Image, ImageDraw
 
-    image = Image.new("RGB", (size, size), (21, 26, 33))
+    image = Image.new("RGB", (size, size), _ICON_BG)
     draw = ImageDraw.Draw(image)
     margin = size // 8
-    # Monitor screen: sky-blue outline, dark inside.
+    # Monitor screen: accent outline, dark inside.
     draw.rounded_rectangle(
         [margin, margin, size - margin, size - margin - size // 6],
-        radius=size // 8, outline=(56, 189, 248), width=max(3, size // 16))
+        radius=size // 8, outline=_ICON_ACCENT,
+        width=max(3, size // 16))
     # Monitor stand.
     mid = size // 2
     draw.line([mid, size - margin - size // 6, mid, size - margin],
-              fill=(56, 189, 248), width=max(3, size // 16))
+              fill=_ICON_ACCENT, width=max(3, size // 16))
     draw.line([mid - size // 6, size - margin, mid + size // 6,
                size - margin],
-              fill=(56, 189, 248), width=max(3, size // 16))
+              fill=_ICON_ACCENT, width=max(3, size // 16))
     return image
 
 
@@ -116,6 +139,19 @@ class TrayController:
         except Exception:
             pass
         self._icon = None
+
+    def refresh_icon(self) -> None:
+        """Redraw the tray icon in the current theme colours.
+
+        Only when the icon is actually up; a no-op otherwise.
+        pystray lets the icon image be replaced live.
+        """
+        if self._icon is None:
+            return
+        try:
+            self._icon.icon = make_icon_image()
+        except Exception:
+            pass
 
     def notify_once(self, title: str, message: str) -> None:
         """One balloon notification per tray session (not per hide).

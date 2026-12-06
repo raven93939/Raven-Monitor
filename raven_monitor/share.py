@@ -24,15 +24,36 @@ from .session import SessionSummary, format_duration
 CARD_WIDTH = 1200
 CARD_HEIGHT = 700
 
-BG = (21, 26, 33)
-PANEL = (30, 36, 46)
-BORDER = (50, 60, 74)
-TEXT = (238, 241, 246)
-MUTED = (163, 173, 185)
-ACCENT = (77, 163, 255)
-ACCENT_SKY = (56, 189, 248)
+BG = (11, 18, 16)
+PANEL = (18, 28, 24)
+BORDER = (36, 49, 41)
+TEXT = (232, 240, 236)
+MUTED = (147, 168, 158)
+ACCENT = (52, 211, 153)
+ACCENT_LIGHT = (110, 231, 183)
 GREEN = (61, 220, 132)
 AMBER = (255, 176, 32)
+
+
+def _hex_to_rgb(hex_colour: str) -> tuple[int, int, int]:
+    hex_colour = hex_colour.lstrip("#")
+    return tuple(int(hex_colour[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def set_theme(theme: dict) -> None:
+    """Apply a theme dict (see themes.py) to this module.
+
+    The share card is rendered on demand, so updating the
+    module palette is enough — the next render uses it.
+    """
+    global BG, PANEL, BORDER, TEXT, MUTED, ACCENT, ACCENT_LIGHT
+    BG = _hex_to_rgb(theme["bg"])
+    PANEL = _hex_to_rgb(theme["panel"])
+    BORDER = _hex_to_rgb(theme["panel_border"])
+    TEXT = _hex_to_rgb(theme["text"])
+    MUTED = _hex_to_rgb(theme["muted"])
+    ACCENT = _hex_to_rgb(theme["accent"])
+    ACCENT_LIGHT = _hex_to_rgb(theme["accent_light"])
 
 
 def _fmt_temp(value: float | None) -> str:
@@ -166,14 +187,14 @@ def render_share_card(summary: SessionSummary, recommendations=None,
     try:
         image = Image.new("RGB", (CARD_WIDTH, CARD_HEIGHT), BG)
         draw = ImageDraw.Draw(image)
-        # Accent bar across the top, blue -> sky.
+        # Accent bar across the top, emerald -> light emerald.
         steps = 120
         for i in range(steps):
             t = i / max(steps - 1, 1)
             colour = (
-                round(ACCENT[0] + (ACCENT_SKY[0] - ACCENT[0]) * t),
-                round(ACCENT[1] + (ACCENT_SKY[1] - ACCENT[1]) * t),
-                round(ACCENT[2] + (ACCENT_SKY[2] - ACCENT[2]) * t),
+                round(ACCENT[0] + (ACCENT_LIGHT[0] - ACCENT[0]) * t),
+                round(ACCENT[1] + (ACCENT_LIGHT[1] - ACCENT[1]) * t),
+                round(ACCENT[2] + (ACCENT_LIGHT[2] - ACCENT[2]) * t),
             )
             x0 = i * CARD_WIDTH // steps
             x1 = (i + 1) * CARD_WIDTH // steps

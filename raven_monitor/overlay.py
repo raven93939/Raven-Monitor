@@ -46,6 +46,27 @@ OVERLAY_METRICS = (
     {"key": "gpu_fan", "label": "GPU fan", "windows_only": False},
 )
 
+# Group colour for each metric box, kept in step with app.py's
+# CARD_COLOURS (same keys, same values — tests/test_theme.py
+# asserts they match): CPU emerald, GPU teal, system purple,
+# FPS green, temperatures red / amber. A box shows its group
+# with a 4 px strip down its left edge and a title tinted in
+# the same colour, exactly like the main window's cards.
+METRIC_COLOURS = {
+    "cpu": "#34d399",
+    "cpu_temp": "#ff5c5c",
+    "cpu_clock": "#34d399",
+    "gpu": "#2dd4bf",
+    "gpu_temp": "#ffb020",
+    "gpu_power": "#ffb020",
+    "gpu_fan": "#2dd4bf",
+    "gpu_clock": "#2dd4bf",
+    "ram": "#b57edc",
+    "fps_now": "#3ddc84",
+    "fps_avg": "#3ddc84",
+    "fps_frame": "#3ddc84",
+}
+
 _METRIC_KEYS = {m["key"] for m in OVERLAY_METRICS}
 _METRIC_LABELS = {m["key"]: m["label"] for m in OVERLAY_METRICS}
 
@@ -256,14 +277,38 @@ class OverlayLayout:
 # has to create it, hand it samples, and ask it to close.
 # ---------------------------------------------------------------------------
 
-# Theme, kept in step with app.py (BG #151a21, PANEL #1e242e,
-# border #323c4a, accent sky #38bdf8).
-_BG = "#151a21"
-_PANEL = "#1e242e"
-_BORDER = "#323c4a"
-_ACCENT = "#38bdf8"
-_TEXT = "#e6edf3"
-_MUTED = "#8b98a9"
+# Theme, kept in step with app.py (BG #0b1210, PANEL #121c18,
+# card #1a2b24, border #243129, accent emerald #34d399).
+_BG = "#0b1210"
+_PANEL = "#121c18"
+_CARD = "#1a2b24"
+_BORDER = "#243129"
+_ACCENT = "#34d399"
+_TEXT = "#e8f0ec"
+_MUTED = "#93a89e"
+
+
+def set_theme(theme: dict) -> None:
+    """Apply a theme dict (see themes.py) to this module.
+
+    Updates the module constants in place — including
+    METRIC_COLOURS, which is mutated rather than replaced so
+    minimode.py's imported reference to the same dict stays
+    valid. Windows created after this call use the new theme;
+    an open window is closed and reopened by the app when the
+    theme changes, so no live recolouring is needed here.
+    """
+    global _BG, _PANEL, _CARD, _BORDER, _ACCENT, _TEXT, _MUTED
+    _BG = theme["bg"]
+    _PANEL = theme["panel"]
+    _CARD = theme["card"]
+    _BORDER = theme["panel_border"]
+    _ACCENT = theme["accent"]
+    _TEXT = theme["text"]
+    _MUTED = theme["muted"]
+    for key in list(METRIC_COLOURS):
+        if key in theme["card_colours"]:
+            METRIC_COLOURS[key] = theme["card_colours"][key]
 
 
 class OverlayWindow:
@@ -311,12 +356,12 @@ class OverlayWindow:
         close_btn = tk.Button(header, text="✕", bg=_PANEL, fg=_TEXT,
                               relief="flat", bd=0, font=("Segoe UI", 9),
                               command=self.close,
-                              activebackground="#3a4556")
+                              activebackground="#243029")
         close_btn.pack(side="right", padx=2)
         add_btn = tk.Button(header, text="+ Add", bg=_PANEL, fg=_ACCENT,
                             relief="flat", bd=0, font=("Segoe UI", 9, "bold"),
                             command=self._open_picker,
-                            activebackground="#3a4556")
+                            activebackground="#243029")
         add_btn.pack(side="right", padx=2)
         for widget in (header, title, hint):
             widget.bind("<Button-1>", self._start_window_drag)
@@ -340,27 +385,31 @@ class OverlayWindow:
 
     def _create_box(self, metric: str, x: int, y: int) -> None:
         tk = self._tk
-        frame = tk.Frame(self.content, bg=_PANEL, relief="solid",
+        colour = METRIC_COLOURS.get(metric, _ACCENT)
+        frame = tk.Frame(self.content, bg=_CARD, relief="solid",
                          bd=1, highlightbackground=_BORDER)
         frame.place(x=x, y=y, width=BOX_WIDTH, height=BOX_HEIGHT)
-        bar = tk.Frame(frame, bg=_PANEL, height=18)
+        strip = tk.Frame(frame, bg=colour, width=4)
+        strip.pack(side="left", fill="y")
+        bar = tk.Frame(frame, bg=_CARD, height=18)
         bar.pack(fill="x")
         bar.pack_propagate(False)
-        tk.Label(bar, text=metric_label(metric), bg=_PANEL, fg=_MUTED,
+        tk.Label(bar, text=metric_label(metric), bg=_CARD, fg=colour,
                  font=("Segoe UI", 8, "bold")).pack(side="left", padx=6)
-        remove = tk.Button(bar, text="✕", bg=_PANEL, fg=_MUTED,
+        remove = tk.Button(bar, text="✕", bg=_CARD, fg=_MUTED,
                            relief="flat", bd=0, font=("Segoe UI", 8),
                            command=lambda m=metric: self._remove_box(m),
-                           activebackground="#3a4556")
+                           activebackground="#243029")
         remove.pack(side="right", padx=2)
-        value = tk.Label(frame, text="—", bg=_PANEL, fg=_TEXT,
+        value = tk.Label(frame, text="—", bg=_CARD, fg=_TEXT,
                          font=("Segoe UI", 14, "bold"))
         value.pack(fill="both", expand=True)
         # Dragging works from anywhere on the box except the ✕
         # button (the button's own command wins there). The value
-        # label needs its own binding: tkinter events do not
-        # bubble up from a child widget to its parent frame.
-        for widget in (frame, bar, value):
+        # label and the colour strip need their own bindings:
+        # tkinter events do not bubble up from a child widget to
+        # its parent frame.
+        for widget in (frame, strip, bar, value):
             widget.bind("<Button-1>",
                         lambda e, m=metric: self._start_box_drag(e, m))
             widget.bind("<B1-Motion>", self._do_box_drag)
@@ -394,7 +443,7 @@ class OverlayWindow:
         for metric in choices:
             tk.Button(picker, text=metric["label"], bg=_PANEL, fg=_TEXT,
                       relief="flat", bd=0, font=("Segoe UI", 10),
-                      activebackground="#3a4556",
+                      activebackground="#243029",
                       command=lambda m=metric["key"]: (
                           self._add_box_from_picker(m, picker)),
                       ).pack(fill="x", padx=12, pady=3)

@@ -24,7 +24,9 @@ from .alerts import (
     DEFAULT_GPU_THRESHOLD_C,
     rules_from_dicts,
 )
+from .hotkey import DEFAULT_MINI_HOTKEY, MINI_HOTKEY_CHOICES
 from .paths import project_root
+from .themes import DEFAULT_THEME, theme_names
 
 # FPS tracking is Windows-only (PresentMon, see fps.py). On Linux
 # the FPS cards, FPS chart and FPS tracking row are removed from
@@ -156,6 +158,20 @@ def save_visibility(visibility: dict[str, bool],
 
 FEATURE_SETTINGS: list[dict] = [
     {
+        "key": "theme",
+        "label": "Colour theme",
+        "description": "The app's colour scheme — it applies "
+                       "instantly everywhere: the main window, the "
+                       "overlay, Mini Mode, the charts and the "
+                       "share card. Emerald is the default green; "
+                       "Sky is the original blue; Violet is purple "
+                       "on near-black; Amber is warm gold on "
+                       "charcoal.",
+        "kind": "choice",
+        "choices": theme_names(),
+        "default": DEFAULT_THEME,
+    },
+    {
         "key": "alerts_enabled",
         "label": "Temperature alerts",
         "description": "Warns you while you play when an alert rule "
@@ -187,6 +203,19 @@ FEATURE_SETTINGS: list[dict] = [
                        "system tray instead of quitting, so it keeps "
                        "monitoring while you play. Right-click the "
                        "tray icon to bring it back or quit.",
+        "kind": "bool",
+        "default": False,
+    },
+    {
+        "key": "auto_start",
+        "label": "Start Raven Monitor when my PC starts",
+        "description": "Opens Raven Monitor automatically when you "
+                       "log in, so it is already monitoring when "
+                       "you start a game. On Windows this adds an "
+                       "entry to your own startup list (no admin "
+                       "needed); on Linux it adds a file to "
+                       "~/.config/autostart. Turning it off removes "
+                       "it again.",
         "kind": "bool",
         "default": False,
     },
@@ -267,6 +296,101 @@ FEATURE_SETTINGS: list[dict] = [
         "choices": ("Ctrl+Alt+O", "Ctrl+Alt+R",
                     "Ctrl+Shift+F9", "Ctrl+Alt+F9"),
         "default": "Ctrl+Alt+O",
+        "windows_only": True,
+    },
+    {
+        "key": "mini_enabled",
+        "label": "Mini Mode",
+        "description": "Shows a small always-on-top strip (FPS, "
+                       "temperatures, usage) in a corner of the "
+                       "screen while you play — the glanceable "
+                       "version of the overlay, with no boxes to "
+                       "manage. It floats over borderless and "
+                       "windowed games — it cannot draw over "
+                       "exclusive fullscreen games. Turn off to hide "
+                       "it entirely.",
+        "kind": "bool",
+        "default": True,
+    },
+    {
+        "key": "mini_hotkey_enabled",
+        "label": "Mini Mode shortcut",
+        "description": "Lets the shortcut below open and close Mini "
+                       "Mode at any time, even while you are in a "
+                       "game. Turn off if you only want the Mini Mode "
+                       "button in the app. Windows only — on Linux, "
+                       "use the Mini Mode button instead.",
+        "kind": "bool",
+        "default": True,
+        "windows_only": True,
+    },
+    {
+        "key": "mini_hotkey",
+        "label": "Mini Mode shortcut key",
+        "description": "The key combination that opens and closes "
+                       "Mini Mode. Ctrl+Alt+M is the default — no "
+                       "common game or overlay claims it, and it "
+                       "sits next to the overlay's Ctrl+Alt+O. If "
+                       "another program already uses your pick, the "
+                       "app says so in the status line and the "
+                       "button still works.",
+        "kind": "choice",
+        "choices": MINI_HOTKEY_CHOICES,
+        "default": DEFAULT_MINI_HOTKEY,
+        "windows_only": True,
+    },
+    {
+        "key": "mini_opacity",
+        "label": "Mini Mode opacity",
+        "description": "How see-through the Mini Mode strip is, in "
+                       "percent: 100 is fully solid, 70 is the most "
+                       "transparent it goes, so the strip never gets "
+                       "hard to read against a bright game.",
+        "kind": "int",
+        "min": 70,
+        "max": 100,
+        "unit": "%",
+        "default": 90,
+    },
+    {
+        "key": "mini_corner",
+        "label": "Mini Mode corner",
+        "description": "Where the strip sits when it opens: snapped "
+                       "to a screen corner, or wherever you last "
+                       "dragged it. Dragging the strip yourself "
+                       "switches this back to “Where I dragged it”.",
+        "kind": "choice",
+        "choices": ("Where I dragged it", "Top-left", "Top-right",
+                    "Bottom-left", "Bottom-right"),
+        "default": "Where I dragged it",
+    },
+    {
+        "key": "mini_click_through",
+        "label": "Mini Mode click-through",
+        "description": "Mouse clicks pass straight through the "
+                       "strip to the game underneath, so it can "
+                       "never get in the way of a click. While this "
+                       "is on you cannot drag the strip or click "
+                       "its ✕ — use the Mini Mode shortcut "
+                       "(Ctrl+Alt+M) or the Mini Mode button to "
+                       "close it, and turn this off in Settings. "
+                       "Windows only.",
+        "kind": "bool",
+        "default": False,
+        "windows_only": True,
+    },
+    {
+        "key": "mini_auto_show",
+        "label": "Show Mini Mode when FPS tracking starts",
+        "description": "Opens the Mini Mode strip automatically "
+                       "when FPS tracking starts, and closes it "
+                       "again when tracking stops — so the strip "
+                       "is there for a game and gone afterwards. "
+                       "It never closes a strip you opened "
+                       "yourself. Windows only, because FPS "
+                       "tracking is Windows only.",
+        "kind": "bool",
+        "default": False,
         "windows_only": True,
     },
 ]
@@ -350,16 +474,17 @@ def normalise_settings(raw: object) -> dict:
 
 def load_config(path: str | None = None) -> dict:
     """Whole config file: {"visible": ..., "settings": ...,
-    "overlay": ..., "alert_rules": ...}.
+    "overlay": ..., "mini_mode": ..., "alert_rules": ...}.
 
     Missing or corrupt file (or an old file with only "visible")
     falls back to defaults for whatever is missing. "overlay"
     is the raw saved overlay layout dict (or None when there is
-    none yet); overlay.py validates it before use. "alert_rules"
-    is the validated list of alert rules — an old config without
-    one gets the two built-in rules, with the old GPU/CPU
-    threshold numbers carried over when the file has them, so
-    updating never silently changes a user's alert levels.
+    none yet); overlay.py validates it before use. "mini_mode"
+    is the same for Mini Mode (minimode.py validates it).
+    "alert_rules" is the validated list of alert rules — an old
+    config without one gets the two built-in rules, with the old
+    GPU/CPU threshold numbers carried over when the file has
+    them, so updating never silently changes a user's alert levels.
     """
     path = path or default_config_path()
     try:
@@ -370,6 +495,7 @@ def load_config(path: str | None = None) -> dict:
     if not isinstance(raw, dict):
         raw = {}
     overlay = raw.get("overlay")
+    mini_mode = raw.get("mini_mode")
     stored_settings = raw.get("settings")
     if not isinstance(stored_settings, dict):
         stored_settings = {}
@@ -383,6 +509,7 @@ def load_config(path: str | None = None) -> dict:
         "visible": normalise_visibility(raw),
         "settings": normalise_settings(raw),
         "overlay": overlay if isinstance(overlay, dict) else None,
+        "mini_mode": mini_mode if isinstance(mini_mode, dict) else None,
         "alert_rules": rules_from_dicts(
             raw.get("alert_rules"), gpu_default, cpu_default),
     }
@@ -407,20 +534,22 @@ def _old_threshold(value: object, fallback: float) -> float:
 
 def save_config(visibility: dict[str, bool], settings: dict,
                 path: str | None = None, overlay: dict | None = None,
-                alert_rules: list | None = None) -> bool:
+                alert_rules: list | None = None,
+                mini_mode: dict | None = None) -> bool:
     """Save visibility and feature settings together.
 
     ``overlay`` is the overlay layout dict to save; when it is
     None, any overlay layout already in the file is kept (so
     saving visibility or settings from another window never
-    wipes the user's box layout). ``alert_rules`` works the same
-    way: None keeps whatever rules are already in the file,
-    while an explicit list — even an empty one, which means
-    "the user deleted every rule" — replaces them. Returns
-    False (no crash) on failure.
+    wipes the user's box layout). ``mini_mode`` works the same
+    way for the Mini Mode strip (metrics, position, opacity).
+    ``alert_rules`` works the same way: None keeps whatever
+    rules are already in the file, while an explicit list — even
+    an empty one, which means "the user deleted every rule" —
+    replaces them. Returns False (no crash) on failure.
     """
     path = path or default_config_path()
-    if overlay is None or alert_rules is None:
+    if overlay is None or alert_rules is None or mini_mode is None:
         try:
             with open(path, encoding="utf-8") as fh:
                 existing = json.load(fh)
@@ -430,6 +559,9 @@ def save_config(visibility: dict[str, bool], settings: dict,
             if overlay is None and isinstance(
                     existing.get("overlay"), dict):
                 overlay = existing["overlay"]
+            if mini_mode is None and isinstance(
+                    existing.get("mini_mode"), dict):
+                mini_mode = existing["mini_mode"]
             if alert_rules is None and isinstance(
                     existing.get("alert_rules"), list):
                 # Keep the stored rules exactly as stored (they
@@ -443,6 +575,8 @@ def save_config(visibility: dict[str, bool], settings: dict,
     }
     if overlay is not None:
         data["overlay"] = overlay
+    if mini_mode is not None:
+        data["mini_mode"] = mini_mode
     if alert_rules is not None:
         data["alert_rules"] = [
             rule.to_dict() if hasattr(rule, "to_dict") else rule
