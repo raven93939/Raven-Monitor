@@ -1959,6 +1959,7 @@ class RavenMonitorApp:
         Existing history is kept and redrawn.
         """
         # Tear down the old figure/canvas first.
+        old_canvas = self.canvas
         if self._canvas_widget is not None:
             try:
                 self._canvas_widget.pack_forget()
@@ -1972,6 +1973,8 @@ class RavenMonitorApp:
             except Exception:
                 pass
             self.fig = None
+        self.canvas = None
+        self._dispose_chart_canvas(old_canvas)
         self.lines = {}
         self.fills = {}
         # A new figure means a new background: nothing cached
@@ -2061,6 +2064,37 @@ class RavenMonitorApp:
         self._update_scroll_region()
         # Redraw any history already collected for these charts.
         self._redraw_charts()
+
+    def _dispose_chart_canvas(self, canvas) -> None:
+        """Free everything a discarded chart canvas still holds.
+
+        Destroying the canvas widget and plt.close(fig) are not
+        enough on their own: matplotlib's FigureCanvasTk binds a
+        <Destroy> handler on the root window whose closure keeps
+        the canvas object alive for the life of the app, and
+        through it the Tk photo image (the raster of the whole
+        chart area), the figure and the cached Agg renderer (each
+        a full RGBA buffer). Every Customise-view toggle leaked
+        ~13 MB this way, with no plateau. Deleting the photo
+        image from the Tk interpreter and dropping the canvas's
+        references to the figure, the canvas widget and the
+        renderer lets all of it go. Every step is guarded: a
+        missing image or an already-destroyed interpreter must
+        never raise here.
+        """
+        if canvas is None:
+            return
+        photo = getattr(canvas, "_tkphoto", None)
+        if photo is not None:
+            try:
+                self.root.tk.call("image", "delete", str(photo))
+            except Exception:
+                pass
+        for attr in ("_tkphoto", "_tkcanvas", "figure", "renderer"):
+            try:
+                setattr(canvas, attr, None)
+            except Exception:
+                pass
 
     def _on_chart_canvas_configure(self, _event: object) -> None:
         """Canvas resized: the cached background is stale.

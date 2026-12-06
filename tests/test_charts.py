@@ -32,6 +32,7 @@ from raven_monitor.app import (
 from raven_monitor.settings import FPS_CARD_KEYS, FPS_CHART_KEYS
 
 PASSED = 0
+SKIPPED = 0
 
 
 def check(name, condition):
@@ -39,6 +40,12 @@ def check(name, condition):
     assert condition, f"FAILED: {name}"
     PASSED += 1
     print(f"  ok — {name}")
+
+
+def skip(name):
+    global SKIPPED
+    SKIPPED += 1
+    print(f"  skip — {name} (no display)")
 
 
 def main():
@@ -116,7 +123,50 @@ def main():
     check("5000 ticks: the oldest kept tick is the window start",
           times[0] == 5000 - MAX_HISTORY_SAMPLES)
 
-    print(f"\n{PASSED} checks passed, 0 failed.")
+    # -- chart rebuild must not leak Tk images (v1.3.1) ----------------
+    # Every Customise-view toggle rebuilds the chart figure. Destroying
+    # the canvas widget and plt.close(fig) used to leave the canvas's
+    # Tk photo image (plus its figure and cached Agg renderer) behind
+    # — matplotlib keeps discarded canvases alive via a root <Destroy>
+    # binding — leaking ~13 MB per toggle with no plateau. The rebuild
+    # must now dispose the old canvas, so the Tk image count stays
+    # flat and the charts keep rendering. Needs a display; skipped
+    # without one.
+    try:
+        import tkinter as tk
+        _root = tk.Tk()
+    except Exception:
+        skip("chart rebuild leak check")
+    else:
+        _root.withdraw()
+        _app = RavenMonitorApp(_root)
+        _root.update()
+        # Count, not names: the live canvas legitimately replaces its
+        # own photo image when it resizes (a new name, old one freed),
+        # so the set of names can churn while the count stays flat.
+        _images_before = len(_root.tk.call("image", "names"))
+        _old = _app.canvas
+        for _ in range(5):
+            _app._rebuild_charts()
+            _root.update()
+        _images_after = len(_root.tk.call("image", "names"))
+        check("rebuilds add no Tk images",
+              _images_after == _images_before)
+        check("disposed canvas drops its figure",
+              getattr(_old, "figure", None) is None)
+        check("disposed canvas drops its photo image",
+              getattr(_old, "_tkphoto", None) is None)
+        check("disposed canvas drops its Agg renderer",
+              getattr(_old, "renderer", None) is None)
+        check("charts still render after rebuilds",
+              len(_app.axes) == len(_app._visible_chart_keys)
+              and _app.canvas is not None)
+        _app.on_close()
+
+    if SKIPPED:
+        print(f"\n{PASSED} checks passed, 0 failed. ({SKIPPED} skipped)")
+    else:
+        print(f"\n{PASSED} checks passed, 0 failed.")
 
 
 if __name__ == "__main__":

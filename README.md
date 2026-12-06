@@ -889,6 +889,30 @@ environment is activated (`.venv\Scripts\activate`) before running
 
 ## Changelog
 
+### v1.3.1 — 2026-12-06
+
+- **Fixed the chart-toggle memory leak:** showing or hiding a
+  chart in Customise view used to leak about 13 MB per toggle,
+  with no plateau — ten toggles more than doubled the app's
+  memory (about 100 MB to about 230 MB). The chart area is
+  rebuilt on every toggle, and destroying the old chart widget
+  and closing its figure did not free everything the old chart
+  held: matplotlib keeps each discarded chart canvas alive
+  through a handler on the main window, and through it the
+  chart's Tk picture, its figure and its drawing buffer were
+  all kept forever. The rebuild now explicitly deletes the old
+  chart's picture from Tk and drops the canvas's references to
+  its figure and drawing buffer, so all of it is freed. Measured
+  under Xvfb: memory now rises to about 116 MB over the first
+  couple of toggles (one-off warm-up) and then stays flat —
+  exactly the same after 20 toggles — and the Tk image count
+  never grows. Normal use was never affected (the per-second
+  tick only repaints the charts, it never rebuilds them), and
+  restarting the app always cleared the leak; now there is
+  nothing to clear. A regression test in `tests/test_charts.py`
+  rebuilds the charts five times and checks no Tk image is
+  added and the disposed canvas holds nothing.
+
 ### v1.3.0 — 2026-12-06
 
 - **Frame-time depth:** a new **Frame time** chart next to the
