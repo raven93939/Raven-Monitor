@@ -1,14 +1,24 @@
 name: Build Windows exe
 
 # Builds a one-file Windows exe (dist/RavenMonitor.exe) on
-# windows-latest. Triggered by pushing a version tag (v1.0.0, ...)
+# windows-latest, plus a zip download that bundles PresentMon
+# alongside it (tools/PresentMon.exe) so FPS tracking works
+# out of the box. Triggered by pushing a version tag (v1.0.0, ...)
 # or manually from the Actions tab. A tag push also creates a
-# GitHub Release with the exe attached; a manual run only uploads
-# the exe as a workflow artifact (no release).
+# GitHub Release with both the standalone exe and the zip
+# attached; a manual run only uploads them as workflow artifacts
+# (no release).
+#
+# PresentMon is downloaded at build time from Intel / GameTechDev
+# (never committed to this repo — it is a binary, and the repo
+# only holds text files). Its SHA-256 is verified before use; if
+# the hash does not match, the build fails. Update the version
+# and hash together in the "Download PresentMon" step, and keep
+# THIRD-PARTY-NOTICES.txt and the README in step with them.
 #
 # To publish a release:
-#   git tag v1.0.0
-#   git push origin v1.0.0
+#   git tag v1.0.2
+#   git push origin v1.0.2
 
 on:
   push:
@@ -37,11 +47,39 @@ jobs:
           pip install -r requirements.txt
           pip install wmi pyinstaller
 
+      - name: Download PresentMon
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # PresentMon 2.6.1 console application (standalone exe,
+          # NOT the 161 MB MSI). MIT licence, Copyright (C) 2017-2024
+          # Intel Corporation — see THIRD-PARTY-NOTICES.txt.
+          $url = 'https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe'
+          $expected = '809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a'
+          New-Item -ItemType Directory -Force -Path tools | Out-Null
+          Invoke-WebRequest -Uri $url -OutFile tools\PresentMon.exe
+          $actual = (Get-FileHash tools\PresentMon.exe -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $expected) {
+            throw "PresentMon SHA-256 mismatch: expected $expected, got $actual. Refusing to bundle an unverified binary."
+          }
+
       - name: Build exe
         run: pyinstaller RavenMonitor.spec --noconfirm
 
-      - name: Show exe size
-        run: Get-Item dist\RavenMonitor.exe | Select-Object Name, Length
+      - name: Package zip with PresentMon
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REF -like 'refs/tags/*') { $version = $env:GITHUB_REF_NAME } else { $version = 'dev' }
+          $zipName = "RavenMonitor-$version-windows.zip"
+          echo "ZIP_NAME=$zipName" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          Copy-Item dist\RavenMonitor.exe release\RavenMonitor.exe
+          New-Item -ItemType Directory -Force -Path release\tools | Out-Null
+          Copy-Item tools\PresentMon.exe release\tools\PresentMon.exe
+          Copy-Item THIRD-PARTY-NOTICES.txt release\THIRD-PARTY-NOTICES.txt
+          Compress-Archive -Path release\* -DestinationPath $zipName
+          Get-Item $zipName, dist\RavenMonitor.exe | Select-Object Name, Length
 
       - name: Upload exe as workflow artifact
         uses: actions/upload-artifact@v4
@@ -50,11 +88,20 @@ jobs:
           path: dist/RavenMonitor.exe
           if-no-files-found: error
 
+      - name: Upload zip as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RavenMonitor-windows-zip
+          path: ${{ env.ZIP_NAME }}
+          if-no-files-found: error
+
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/RavenMonitor.exe
+          files: |
+            dist/RavenMonitor.exe
+            ${{ env.ZIP_NAME }}
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
