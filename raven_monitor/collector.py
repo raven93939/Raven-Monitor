@@ -78,12 +78,26 @@ class Sample:
     fps_current: float | None = None
     fps_avg: float | None = None
     fps_1pct_low: float | None = None
+    fps_01pct_low: float | None = None
     frame_time_ms: float | None = None
     disk_read_bps: float = 0.0
     disk_write_bps: float = 0.0
     net_down_bps: float = 0.0
     net_up_bps: float = 0.0
     uptime_seconds: float = 0.0
+    # Sensor depth (v1.3.0): per-core CPU usage (always available
+    # via psutil), per-core CPU temperatures (where the platform
+    # exposes them — Intel coretemp on Linux, LibreHardwareMonitor
+    # on Windows; AMD on Linux has no per-core temp sensor, so it
+    # stays None there), and GPU hotspot / memory-junction
+    # temperature (AMD via amd-smi/rocm-smi "junction", Windows via
+    # LibreHardwareMonitor "GPU Hot Spot"; nvidia-smi does not
+    # expose a hotspot reading, so NVIDIA stays None there — see
+    # README "Sensor depth"). All None when unavailable: never
+    # invented, never zero-filled.
+    cpu_per_core: tuple[float, ...] | None = None
+    cpu_core_temps: tuple[float, ...] | None = None
+    gpu_hotspot_c: float | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -165,6 +179,11 @@ _GPU_LIVE_KEYS = (
     "clock_mhz",
     "power_w",
     "fan_percent",
+    # GPU hotspot / memory-junction temperature. Only the backends
+    # that actually expose it fill it in (AMD junction, LHM
+    # "GPU Hot Spot"); nvidia-smi has no such field, so NVIDIA
+    # stays None — see the README, never a guessed value.
+    "hotspot_c",
 )
 
 
@@ -320,6 +339,54 @@ def _lhm_sensor_rows() -> list[dict]:
     return []
 
 
+# LibreHardwareMonitor rows are read by three places per tick
+# (CPU temperature, per-core CPU temperatures, GPU sensors).
+# One WMI Sensor() enumeration per second is enough — the values
+# only change once a second anyway — so the rows are cached for
+# 1 s. Without this, the per-core work would have tripled the
+# WMI cost of every tick on Windows.
+_LHM_ROWS_CACHE: dict = {"at": 0.0, "rows": []}
+
+
+def _lhm_sensor_rows_cached(max_age_s: float = 1.0) -> list[dict]:
+    """LibreHardwareMonitor rows, cached for up to ``max_age_s``.
+
+    Same rows as :func:`_lhm_sensor_rows`, just not re-read from
+    WMI on every call within the same tick. Never raises.
+    """
+    now = time.monotonic()
+    if (_LHM_ROWS_CACHE["rows"]
+            and now - _LHM_ROWS_CACHE["at"] < max_age_s):
+        return _LHM_ROWS_CACHE["rows"]
+    rows = _lhm_sensor_rows()
+    _LHM_ROWS_CACHE["at"] = now
+    _LHM_ROWS_CACHE["rows"] = rows
+    return rows
+
+
+def reset_lhm_rows_cache() -> None:
+    """Forget the cached rows (for tests only)."""
+    _LHM_ROWS_CACHE["at"] = 0.0
+    _LHM_ROWS_CACHE["rows"] = []
+
+
+def _lhm_cpu_core_temps() -> tuple[float, ...]:
+    """Per-core CPU temperatures from LibreHardwareMonitor.
+
+    Sensors are named "CPU Core #1", "CPU Core #2", … — returned
+    sorted by core number. Empty when LibreHardwareMonitor is
+    not running (Windows) — never a guessed value.
+    """
+    temps: dict[int, float] = {}
+    for row in _lhm_sensor_rows_cached():
+        if row["sensor_type"] != "Temperature":
+            continue
+        match = re.match(r"CPU Core #(\d+)", row["name"])
+        if match:
+            temps[int(match.group(1))] = row["value"]
+    return tuple(temps[i] for i in sorted(temps))
+
+
 def _vendor_from_gpu_name(name: str) -> str | None:
     """NVIDIA / AMD / Intel from a GPU marketing name, or None."""
     low = name.lower()
@@ -357,7 +424,7 @@ def _lhm_gpu_sensors() -> tuple[dict, str | None]:
     """
     fields = _empty_gpu_live()
     vendor: str | None = None
-    for row in _lhm_sensor_rows():
+    for row in _lhm_sensor_rows_cached():
         identifier = row["identifier"]
         stype = row["sensor_type"]
         name = row["name"]
@@ -366,7 +433,13 @@ def _lhm_gpu_sensors() -> tuple[dict, str | None]:
             continue
         if vendor is None:
             vendor = _vendor_from_lhm_identifier(identifier) or _vendor_from_gpu_name(name)
-        if stype == "Temperature" and "GPU" in name:
+        # Hot spot first: "GPU Hot Spot" also contains "GPU", so
+        # the generic temperature branch below would otherwise
+        # swallow it as the edge temperature.
+        if stype == "Temperature" and "Hot Spot" in name:
+            if fields["hotspot_c"] is None:
+                fields["hotspot_c"] = value
+        elif stype == "Temperature" and "GPU" in name:
             if fields["temp_c"] is None or name == "GPU Core":
                 fields["temp_c"] = value
         elif stype == "Load" and "GPU Core" in name:
@@ -488,6 +561,11 @@ def parse_amd_smi_metric_json(text: str) -> dict:
     except (ValueError, TypeError):
         return fields
     fields["temp_c"] = _to_float(_find_key(data, "edge", "gfx_temperature"))
+    # Hotspot / junction temperature: amd-smi reports it as
+    # "junction" alongside "edge". nvidia-smi has no equivalent
+    # field, so NVIDIA stays None — see the README.
+    fields["hotspot_c"] = _to_float(
+        _find_key(data, "junction", "junction_temperature", "hotspot"))
     fields["util_percent"] = _to_float(
         _find_key(data, "gfx_activity", "gfx_utilization", "gpu_activity")
     )
@@ -557,6 +635,11 @@ def parse_rocm_smi_csv(text: str) -> dict:
         return None
 
     fields["temp_c"] = _to_float(col("temp"))
+    # Junction (hotspot) temperature: rocm-smi lists it as a
+    # separate "Temperature (Sensor junction)" column. col("temp")
+    # above matches the edge column first (it comes first in
+    # rocm-smi output), so this is a different reading.
+    fields["hotspot_c"] = _to_float(col("junction"))
     fields["util_percent"] = _to_float(col("gpu use"))
     total_b = _to_float(col("vram total memory"))
     used_b = _to_float(col("vram total used"))
@@ -803,6 +886,10 @@ def _get_nvidia_live() -> dict:
         "clock_mhz": _parse_int(parts[4]),
         "power_w": _parse_float(parts[5]),
         "fan_percent": _parse_int(parts[6]),
+        # nvidia-smi has no hotspot field (see the README): None,
+        # filled in from LibreHardwareMonitor on Windows if it
+        # reports one (see get_gpu_live below).
+        "hotspot_c": None,
     }
 
 
@@ -890,29 +977,54 @@ def get_system_info() -> SystemInfo:
 # Live sensors
 # ---------------------------------------------------------------------------
 
-def _cpu_temp_linux() -> float | None:
-    """CPU temperature from psutil on Linux, if any sensor reports one."""
+def _cpu_temps_linux() -> tuple[float | None, tuple[float, ...]]:
+    """(package temp, per-core temps) from psutil on Linux.
+
+    Per-core temperatures only exist where the kernel exposes
+    them — Intel "coretemp" reports "Core 0", "Core 1", …; AMD
+    "k10temp" reports only a package (Tctl/Tdie) reading, so the
+    per-core tuple is empty on AMD. Empty tuple means "no
+    per-core sensor", never a guessed value.
+    """
     try:
         temps = psutil.sensors_temperatures()
     except (AttributeError, NotImplementedError):
-        return None
+        return None, ()
     if not temps:
-        return None
+        return None, ()
+    package: float | None = None
     # Preferred sensor families, in order.
     for family in ("k10temp", "coretemp", "cpu_thermal", "zenpower", "acpitz"):
         entries = temps.get(family)
         if entries:
             for entry in entries:
                 if "package" in entry.label.lower() or "tctl" in entry.label.lower():
-                    return float(entry.current)
-            return float(entries[0].current)
-    # Fall back to any sensor whose label mentions CPU / package / core.
-    for entries in temps.values():
-        for entry in entries:
-            label = entry.label.lower()
-            if "cpu" in label or "package" in label or "core" in label:
-                return float(entry.current)
-    return None
+                    package = float(entry.current)
+                    break
+            if package is None:
+                package = float(entries[0].current)
+            break
+    if package is None:
+        # Fall back to any sensor whose label mentions CPU / package / core.
+        for entries in temps.values():
+            for entry in entries:
+                label = entry.label.lower()
+                if "cpu" in label or "package" in label or "core" in label:
+                    package = float(entry.current)
+                    break
+            if package is not None:
+                break
+    core_temps: dict[int, float] = {}
+    for entry in temps.get("coretemp", []):
+        match = re.match(r"Core (\d+)", entry.label)
+        if match:
+            core_temps[int(match.group(1))] = float(entry.current)
+    return package, tuple(core_temps[i] for i in sorted(core_temps))
+
+
+def _cpu_temp_linux() -> float | None:
+    """CPU temperature from psutil on Linux, if any sensor reports one."""
+    return _cpu_temps_linux()[0]
 
 
 def _cpu_temp_windows_wmi() -> float | None:
@@ -923,32 +1035,31 @@ def _cpu_temp_windows_wmi() -> float | None:
     uses ``root\\OpenHardwareMonitor``). Returns None if it is not running
     or the ``wmi`` package is not installed — never a guessed value.
     """
-    try:
-        import wmi  # type: ignore
-    except ImportError:
-        return None
-    for namespace in (r"root\LibreHardwareMonitor", r"root\OpenHardwareMonitor"):
-        try:
-            c = wmi.WMI(namespace=namespace)
-            sensors = c.Sensor()
-        except Exception:
+    package_temp: float | None = None
+    core_temp: float | None = None
+    for row in _lhm_sensor_rows_cached():
+        if row["sensor_type"] != "Temperature":
             continue
-        package_temp: float | None = None
-        core_temp: float | None = None
-        for sensor in sensors:
-            try:
-                if str(sensor.SensorType) != "Temperature":
-                    continue
-                name = str(sensor.Name or "")
-                value = float(sensor.Value)
-            except (AttributeError, TypeError, ValueError):
-                continue
-            if "CPU Package" in name:
-                package_temp = value
-            elif "CPU Core" in name and core_temp is None:
-                core_temp = value
-        return package_temp if package_temp is not None else core_temp
-    return None
+        name = row["name"]
+        value = row["value"]
+        if "CPU Package" in name:
+            package_temp = value
+        elif "CPU Core" in name and core_temp is None:
+            core_temp = value
+    return package_temp if package_temp is not None else core_temp
+
+
+def get_cpu_core_temps() -> tuple[float, ...]:
+    """Per-core CPU temperatures, or () when no sensor exposes them.
+
+    Windows: LibreHardwareMonitor "CPU Core #N" sensors. Linux:
+    Intel coretemp "Core N" entries. AMD on Linux has no per-core
+    temperature sensor, so this is empty there — the package
+    temperature (get_cpu_temp) is still reported.
+    """
+    if platform.system() == "Windows":
+        return _lhm_cpu_core_temps()
+    return _cpu_temps_linux()[1]
 
 
 def get_cpu_temp() -> float | None:
@@ -993,7 +1104,7 @@ def get_gpu_live(vendor: str | None = None) -> dict:
     that cannot be read reliably stays None.
 
     Keys: temp_c, util_percent, mem_used_mb, mem_total_mb,
-    clock_mhz, power_w, fan_percent.
+    clock_mhz, power_w, fan_percent, hotspot_c.
     """
     if vendor is None:
         vendor = detect_gpu_vendor()
@@ -1011,6 +1122,65 @@ def get_gpu_live(vendor: str | None = None) -> dict:
             if fields.get(key) is None and value is not None:
                 fields[key] = value
     return fields
+
+
+# ---------------------------------------------------------------------------
+# Sensor min / max / average — tracked since the app started (or
+# since "Clear history", which resets them). Shown in the Sensor
+# details window. A sensor with no readings yet has no entry at
+# all — missing data is never shown as zero.
+# ---------------------------------------------------------------------------
+
+SENSOR_STAT_KEYS = (
+    "cpu_percent",
+    "cpu_temp_c",
+    "gpu_util_percent",
+    "gpu_temp_c",
+    "gpu_hotspot_c",
+    "ram_percent",
+    "fps_current",
+)
+
+
+class SensorStats:
+    """Running minimum / average / maximum per sensor.
+
+    Feed it one :class:`Sample` per tick with :meth:`update`;
+    :meth:`snapshot` returns ``{key: (min, avg, max, count)}`` for
+    keys that have at least one real reading, and None for keys
+    with none. ``None`` readings (a missing sensor) are skipped,
+    never counted as zero.
+    """
+
+    def __init__(self) -> None:
+        # key -> [min, sum, count, max]
+        self._data: dict[str, list] = {
+            key: [None, 0.0, 0, None] for key in SENSOR_STAT_KEYS}
+
+    def update(self, sample: Sample) -> None:
+        """Fold one sample's readings into the running stats."""
+        for key in SENSOR_STAT_KEYS:
+            value = getattr(sample, key, None)
+            if value is None:
+                continue
+            entry = self._data[key]
+            entry[0] = value if entry[0] is None else min(entry[0], value)
+            entry[1] += float(value)
+            entry[2] += 1
+            entry[3] = value if entry[3] is None else max(entry[3], value)
+
+    def snapshot(self) -> dict[str, tuple[float, float, float, int] | None]:
+        """Current stats: {key: (min, avg, max, count) or None}."""
+        out: dict[str, tuple[float, float, float, int] | None] = {}
+        for key, (low, total, count, high) in self._data.items():
+            out[key] = ((low, total / count, high, count)
+                        if count else None)
+        return out
+
+    def reset(self) -> None:
+        """Forget everything (Clear history)."""
+        for key in SENSOR_STAT_KEYS:
+            self._data[key] = [None, 0.0, 0, None]
 
 
 # ---------------------------------------------------------------------------
@@ -1033,8 +1203,13 @@ class Collector:
         # Boot time never changes while the app runs: read it once
         # instead of asking psutil on every 1 s tick.
         self._boot_time = psutil.boot_time()
+        # Min / max / average per sensor, since the app started
+        # (reset by Clear history). Fed by sample(), read by the
+        # Sensor details window.
+        self.sensor_stats = SensorStats()
         # Prime psutil's CPU percentage (first call always returns 0.0).
         psutil.cpu_percent(interval=None)
+        psutil.cpu_percent(interval=None, percpu=True)
 
     def sample(self) -> Sample:
         now = time.monotonic()
@@ -1051,24 +1226,31 @@ class Collector:
         freq = psutil.cpu_freq()
         mem = psutil.virtual_memory()
         gpu = get_gpu_live(self.info.gpu_vendor)
+        # Per-core CPU usage (cheap — one /proc/stat read) and
+        # per-core temperatures (where the platform exposes them).
+        # Empty per-core temps become None: no sensor, no number.
+        per_core = psutil.cpu_percent(interval=None, percpu=True)
+        core_temps = get_cpu_core_temps()
         # One wall-clock read per tick: the sample timestamp and
         # the uptime share it (they used to call time.time() twice).
         now_wall = time.time()
 
         # FPS stats come from the FpsTracker, if one was supplied and
         # is running; otherwise all FPS fields stay None (N/A).
-        fps_current = fps_avg = fps_1pct_low = frame_time_ms = None
+        fps_current = fps_avg = fps_1pct_low = fps_01pct_low = None
+        frame_time_ms = None
         if self.fps_tracker is not None:
             try:
                 fps = self.fps_tracker.stats()
                 fps_current = fps.current_fps
                 fps_avg = fps.average_fps
                 fps_1pct_low = fps.low_1pct_fps
+                fps_01pct_low = fps.low_01pct_fps
                 frame_time_ms = fps.frame_time_ms
             except Exception:
                 pass
 
-        return Sample(
+        sample = Sample(
             timestamp=now_wall,
             cpu_percent=psutil.cpu_percent(interval=None),
             cpu_temp_c=get_cpu_temp(),
@@ -1084,9 +1266,13 @@ class Collector:
             gpu_power_w=gpu["power_w"],
             gpu_fan_percent=gpu["fan_percent"],
             gpu_vendor=self.info.gpu_vendor,
+            cpu_per_core=tuple(per_core) if per_core else None,
+            cpu_core_temps=core_temps if core_temps else None,
+            gpu_hotspot_c=gpu["hotspot_c"],
             fps_current=fps_current,
             fps_avg=fps_avg,
             fps_1pct_low=fps_1pct_low,
+            fps_01pct_low=fps_01pct_low,
             frame_time_ms=frame_time_ms,
             disk_read_bps=max(disk_read_bps, 0.0),
             disk_write_bps=max(disk_write_bps, 0.0),
@@ -1094,6 +1280,10 @@ class Collector:
             net_up_bps=max(net_up_bps, 0.0),
             uptime_seconds=now_wall - self._boot_time,
         )
+        # Feed the running min / max / average tracker before the
+        # sample leaves (Sensor details window reads it).
+        self.sensor_stats.update(sample)
+        return sample
 
 
 # ---------------------------------------------------------------------------

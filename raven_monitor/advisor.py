@@ -71,6 +71,12 @@ FPS_TARGET = 60.0
 # FPS, so the worst frames feel much slower than the session overall.
 STUTTER_RATIO = 0.60
 
+# Stutter, measured directly: this share (or more) of frames took
+# over twice the median frame time. 5% of frames hitching is
+# plainly felt in play; below that, hitches are rare enough to
+# ignore.
+STUTTER_RATE = 0.05
+
 # Minimum frames for the FPS rules to mean anything.
 MIN_FRAMES_FOR_FPS_RULES = 100
 
@@ -223,8 +229,35 @@ def analyse(summary: SessionSummary) -> list[Recommendation]:
     # -- Stuttering --------------------------------------------------------
     # The worst 1% of frames run far below the average: the game
     # feels uneven even if the average frame rate looks fine.
+    # Preferred evidence is the measured stutter rate (frames over
+    # twice the median frame time); sessions recorded before that
+    # existed fall back to the 1% Low ratio, so old history is
+    # still judged the same way it always was.
+    stutter_seen = False
     if (
         summary.has_fps
+        and summary.frames_total >= MIN_FRAMES_FOR_FPS_RULES
+        and summary.stutter_rate is not None
+        and summary.stutter_rate >= STUTTER_RATE
+    ):
+        stutter_seen = True
+        found.append(Recommendation(
+            code="stutter",
+            title="Stuttering — uneven frame times",
+            text=(
+                f"{_pct(summary.stutter_rate)} of your frames "
+                f"({summary.stutter_count} frames) took more than "
+                f"twice as long as a typical frame this session, "
+                f"so the game hitches even though you averaged "
+                f"{summary.avg_fps:.0f} FPS. Try lowering the most "
+                f"demanding settings, closing background apps, and "
+                f"checking the drive the game is installed on isn't "
+                f"nearly full."
+            ),
+        ))
+    if (
+        not stutter_seen
+        and summary.has_fps
         and summary.frames_total >= MIN_FRAMES_FOR_FPS_RULES
         and summary.avg_fps is not None
         and summary.low_1pct_fps is not None

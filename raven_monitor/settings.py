@@ -19,6 +19,11 @@ import json
 import os
 import platform
 
+from .alerts import (
+    DEFAULT_CPU_THRESHOLD_C,
+    DEFAULT_GPU_THRESHOLD_C,
+    rules_from_dicts,
+)
 from .paths import project_root
 
 # FPS tracking is Windows-only (PresentMon, see fps.py). On Linux
@@ -27,8 +32,9 @@ from .paths import project_root
 # lists below are the single source of truth for what Customise
 # view can show, and app.py builds its cards/charts from them.
 FPS_SUPPORTED = platform.system() == "Windows"
-FPS_CARD_KEYS = ("fps_now", "fps_avg", "fps_low", "fps_frame")
-FPS_CHART_KEYS = ("fps_current",)
+FPS_CARD_KEYS = ("fps_now", "fps_avg", "fps_low", "fps_low01",
+                 "fps_frame")
+FPS_CHART_KEYS = ("fps_current", "frame_time_ms")
 
 # ---------------------------------------------------------------------------
 # Toggleable items: (key, human-readable label)
@@ -42,9 +48,12 @@ CARD_ITEMS: list[tuple[str, str]] = [
     ("cpu", "CPU usage"),
     ("cpu_temp", "CPU temp"),
     ("cpu_clock", "CPU clock"),
+    ("cpu_cores", "CPU cores"),
+    ("cpu_core_temp", "CPU core temp"),
     ("ram", "RAM used"),
     ("gpu", "GPU usage"),
     ("gpu_temp", "GPU temp"),
+    ("gpu_hotspot", "GPU hotspot"),
     ("gpu_vram", "GPU VRAM"),
     ("gpu_clock", "GPU clock"),
     ("gpu_power", "GPU power"),
@@ -62,8 +71,10 @@ CHART_ITEMS: list[tuple[str, str]] = [
     ("cpu_temp_c", "CPU temperature"),
     ("gpu_util_percent", "GPU usage"),
     ("gpu_temp_c", "GPU temperature"),
+    ("gpu_hotspot_c", "GPU hotspot"),
     ("ram_percent", "RAM usage"),
     ("fps_current", "FPS"),
+    ("frame_time_ms", "Frame time"),
 ]
 
 # On Linux, drop the FPS items so they never appear in Customise
@@ -135,8 +146,9 @@ def save_visibility(visibility: dict[str, bool],
 #
 # Each entry is one real switch or number, with a plain-English
 # label and a one-line description of what it does and why you
-# would want it. "kind" is "bool" (a checkbox) or "int" (a number
-# box with min/max). "windows_only" entries are hidden entirely
+# would want it. "kind" is "bool" (a checkbox), "int" (a number
+# box with min/max) or "choice" (a dropdown — "choices" lists the
+# allowed values). "windows_only" entries are hidden entirely
 # on Linux, the same way the FPS toggles are — a setting for a
 # feature the platform does not have must never appear there.
 # ---------------------------------------------------------------------------
@@ -145,35 +157,27 @@ FEATURE_SETTINGS: list[dict] = [
     {
         "key": "alerts_enabled",
         "label": "Temperature alerts",
-        "description": "Warns you while you play when the GPU or CPU "
-                       "stays too hot for 10 seconds — so you can act "
-                       "before the hardware slows itself down.",
+        "description": "Warns you while you play when an alert rule "
+                       "fires — for example when the GPU or CPU stays "
+                       "too hot for 10 seconds, so you can act before "
+                       "the hardware slows itself down. The rules "
+                       "themselves (which sensors, which temperatures) "
+                       "live under “Alert rules…” below.",
         "kind": "bool",
         "default": True,
     },
     {
-        "key": "alert_gpu_temp_c",
-        "label": "GPU alert temperature",
-        "description": "GPU temperature that counts as too hot. Most "
-                       "graphics cards are built to run up to about "
-                       "85–90 °C, so 85 °C is a sensible warning line.",
-        "kind": "int",
-        "default": 85,
-        "min": 40,
-        "max": 110,
-        "unit": "°C",
-    },
-    {
-        "key": "alert_cpu_temp_c",
-        "label": "CPU alert temperature",
-        "description": "CPU temperature that counts as too hot. Most "
-                       "desktop CPUs are fine into the low 90s, so "
-                       "90 °C is a sensible warning line.",
-        "kind": "int",
-        "default": 90,
-        "min": 40,
-        "max": 110,
-        "unit": "°C",
+        "key": "chart_window",
+        "label": "Chart time window",
+        "description": "How much history the charts show: the last "
+                       "minute, 5 minutes or 30 minutes. Longer "
+                       "windows show more of a session at a glance — "
+                       "the charts are downsampled for display, so "
+                       "the longer windows use barely any extra "
+                       "memory.",
+        "kind": "choice",
+        "choices": ("1 minute", "5 minutes", "30 minutes"),
+        "default": "1 minute",
     },
     {
         "key": "tray_enabled",
@@ -225,6 +229,45 @@ FEATURE_SETTINGS: list[dict] = [
         "kind": "bool",
         "default": True,
     },
+    {
+        "key": "overlay_enabled",
+        "label": "In-game overlay",
+        "description": "Shows a small always-on-top window with live "
+                       "readings (FPS, temperatures, usage) while you "
+                       "play. It floats over borderless and windowed "
+                       "games — it cannot draw over exclusive "
+                       "fullscreen games. Turn off to hide it entirely.",
+        "kind": "bool",
+        "default": True,
+    },
+    {
+        "key": "overlay_hotkey_enabled",
+        "label": "Overlay shortcut",
+        "description": "Lets the shortcut below open and close the "
+                       "overlay at any time, even while you are in a "
+                       "game. Turn off if you only want the Overlay "
+                       "button in the app. Windows only — on Linux, "
+                       "use the Overlay button instead.",
+        "kind": "bool",
+        "default": True,
+        "windows_only": True,
+    },
+    {
+        "key": "overlay_hotkey",
+        "label": "Overlay shortcut key",
+        "description": "The key combination that opens and closes the "
+                       "overlay. Ctrl+Alt+O is the default because "
+                       "Ctrl+Shift+O is taken by AMD Software and "
+                       "Shift+Tab is Steam's overlay shortcut. If "
+                       "another program already uses your pick, the "
+                       "app says so in the status line and the button "
+                       "still works.",
+        "kind": "choice",
+        "choices": ("Ctrl+Alt+O", "Ctrl+Alt+R",
+                    "Ctrl+Shift+F9", "Ctrl+Alt+F9"),
+        "default": "Ctrl+Alt+O",
+        "windows_only": True,
+    },
 ]
 
 
@@ -237,6 +280,25 @@ def settings_for_platform() -> list[dict]:
     """
     return [entry for entry in FEATURE_SETTINGS
             if not (entry.get("windows_only") and not FPS_SUPPORTED)]
+
+
+# Chart time windows: the label the user picks in Settings, and
+# the seconds of history it shows. The history itself is just
+# trimmed to the window; the charts are downsampled for display
+# (see app.py), so the longer windows cost little memory.
+CHART_WINDOWS: dict[str, int] = {
+    "1 minute": 60,
+    "5 minutes": 300,
+    "30 minutes": 1800,
+}
+DEFAULT_CHART_WINDOW_SECONDS = 60
+
+
+def chart_window_seconds(choice: object) -> int:
+    """Seconds of chart history for a Settings choice label."""
+    if isinstance(choice, str):
+        return CHART_WINDOWS.get(choice, DEFAULT_CHART_WINDOW_SECONDS)
+    return DEFAULT_CHART_WINDOW_SECONDS
 
 
 def default_settings() -> dict:
@@ -268,6 +330,12 @@ def normalise_settings(raw: object) -> dict:
         if entry["kind"] == "bool":
             if isinstance(value, bool):
                 result[key] = value
+        elif entry["kind"] == "choice":
+            # Only a value from the dropdown list is accepted — a
+            # stale or hand-edited config value falls back to the
+            # default instead of registering a random key.
+            if value in entry.get("choices", ()):
+                result[key] = value
         elif entry["kind"] == "int":
             if isinstance(value, bool):
                 continue
@@ -280,10 +348,17 @@ def normalise_settings(raw: object) -> dict:
 
 
 def load_config(path: str | None = None) -> dict:
-    """Whole config file: {"visible": ..., "settings": ...}.
+    """Whole config file: {"visible": ..., "settings": ...,
+    "overlay": ..., "alert_rules": ...}.
 
     Missing or corrupt file (or an old file with only "visible")
-    falls back to defaults for whatever is missing.
+    falls back to defaults for whatever is missing. "overlay"
+    is the raw saved overlay layout dict (or None when there is
+    none yet); overlay.py validates it before use. "alert_rules"
+    is the validated list of alert rules — an old config without
+    one gets the two built-in rules, with the old GPU/CPU
+    threshold numbers carried over when the file has them, so
+    updating never silently changes a user's alert levels.
     """
     path = path or default_config_path()
     try:
@@ -293,24 +368,84 @@ def load_config(path: str | None = None) -> dict:
         raw = {}
     if not isinstance(raw, dict):
         raw = {}
+    overlay = raw.get("overlay")
+    stored_settings = raw.get("settings")
+    if not isinstance(stored_settings, dict):
+        stored_settings = {}
+    gpu_default = _old_threshold(
+        stored_settings.get("alert_gpu_temp_c"),
+        DEFAULT_GPU_THRESHOLD_C)
+    cpu_default = _old_threshold(
+        stored_settings.get("alert_cpu_temp_c"),
+        DEFAULT_CPU_THRESHOLD_C)
     return {
         "visible": normalise_visibility(raw),
         "settings": normalise_settings(raw),
+        "overlay": overlay if isinstance(overlay, dict) else None,
+        "alert_rules": rules_from_dicts(
+            raw.get("alert_rules"), gpu_default, cpu_default),
     }
 
 
+def _old_threshold(value: object, fallback: float) -> float:
+    """An old alert threshold from a config file, or the fallback.
+
+    Clamped to the same 40–110 °C range the Settings number
+    fields used, so a hand-edited file cannot smuggle in a
+    temperature the rule could never reach (or could never
+    stop reaching).
+    """
+    if isinstance(value, bool):
+        return fallback
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return fallback
+    return max(40.0, min(110.0, number))
+
+
 def save_config(visibility: dict[str, bool], settings: dict,
-                path: str | None = None) -> bool:
+                path: str | None = None, overlay: dict | None = None,
+                alert_rules: list | None = None) -> bool:
     """Save visibility and feature settings together.
 
-    Returns False (no crash) on failure.
+    ``overlay`` is the overlay layout dict to save; when it is
+    None, any overlay layout already in the file is kept (so
+    saving visibility or settings from another window never
+    wipes the user's box layout). ``alert_rules`` works the same
+    way: None keeps whatever rules are already in the file,
+    while an explicit list — even an empty one, which means
+    "the user deleted every rule" — replaces them. Returns
+    False (no crash) on failure.
     """
     path = path or default_config_path()
+    if overlay is None or alert_rules is None:
+        try:
+            with open(path, encoding="utf-8") as fh:
+                existing = json.load(fh)
+        except (OSError, ValueError):
+            existing = {}
+        if isinstance(existing, dict):
+            if overlay is None and isinstance(
+                    existing.get("overlay"), dict):
+                overlay = existing["overlay"]
+            if alert_rules is None and isinstance(
+                    existing.get("alert_rules"), list):
+                # Keep the stored rules exactly as stored (they
+                # are re-validated on load), so a save that only
+                # touches visibility never rewrites them.
+                alert_rules = existing["alert_rules"]
     data = {
         "visible": {key: bool(visibility.get(key, True))
                     for key in ALL_KEYS},
         "settings": normalise_settings({"settings": settings}),
     }
+    if overlay is not None:
+        data["overlay"] = overlay
+    if alert_rules is not None:
+        data["alert_rules"] = [
+            rule.to_dict() if hasattr(rule, "to_dict") else rule
+            for rule in alert_rules]
     try:
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(data, fh, indent=2)
@@ -323,6 +458,28 @@ def save_config(visibility: dict[str, bool], settings: dict,
 def load_settings(path: str | None = None) -> dict:
     """Load feature settings; defaults on missing/corrupt file."""
     return load_config(path)["settings"]
+
+
+def load_alert_rules(path: str | None = None) -> list:
+    """Load the alert rules; built-in rules on missing/corrupt file.
+
+    An old config without rules gets the two built-in rules, with
+    its old GPU/CPU threshold numbers carried over (see
+    ``load_config``) — updating never silently changes a user's
+    alert levels.
+    """
+    return load_config(path)["alert_rules"]
+
+
+def save_alert_rules(rules: list, path: str | None = None) -> bool:
+    """Save just the alert rules, keeping visibility and settings.
+
+    ``rules`` is a list of AlertRule objects (or plain dicts);
+    an empty list means "no rules" and is saved as such.
+    """
+    config = load_config(path)
+    return save_config(config["visible"], config["settings"], path,
+                       alert_rules=rules)
 
 
 def save_settings(settings: dict, path: str | None = None) -> bool:

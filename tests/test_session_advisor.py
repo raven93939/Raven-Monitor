@@ -52,10 +52,19 @@ class FakeFpsStats:
     """Stand-in for fps.FpsStats."""
 
     def __init__(self, average_fps=None, low_1pct_fps=None,
-                 frame_time_avg_ms=None, frames_total=0):
+                 low_01pct_fps=None, frame_time_avg_ms=None,
+                 frame_time_median_ms=None, frame_time_p95_ms=None,
+                 frame_time_p99_ms=None, stutter_count=0,
+                 stutter_rate=None, frames_total=0):
         self.average_fps = average_fps
         self.low_1pct_fps = low_1pct_fps
+        self.low_01pct_fps = low_01pct_fps
         self.frame_time_avg_ms = frame_time_avg_ms
+        self.frame_time_median_ms = frame_time_median_ms
+        self.frame_time_p95_ms = frame_time_p95_ms
+        self.frame_time_p99_ms = frame_time_p99_ms
+        self.stutter_count = stutter_count
+        self.stutter_rate = stutter_rate
         self.frames_total = frames_total
 
 
@@ -274,6 +283,83 @@ def test_stutter_needs_gap():
           "stutter" not in codes(found))
 
 
+def test_stutter_rate_triggers():
+    print("measured stutter rate MUST trigger")
+    # 1% Low is close to the average (no gap), but 8% of frames
+    # took over twice the median frame time — the measured rate
+    # is the evidence now, not the 1% Low gap.
+    summary = summary_with(
+        avg_fps=72.0, low_1pct_fps=65.0, frames_total=20000,
+        avg_frame_time_ms=13.9,
+        stutter_count=1600, stutter_rate=0.08,
+        avg_gpu_temp_c=60.0, peak_gpu_temp_c=65.0,
+        avg_cpu_temp_c=60.0, peak_cpu_temp_c=65.0,
+        peak_ram_percent=50.0, ram_high_share=0.0,
+    )
+    found = advisor.analyse(summary)
+    check("stutter fires on an 8% stutter rate",
+          "stutter" in codes(found))
+    rec = [r for r in found if r.code == "stutter"][0]
+    check("stutter text names the rate", "8%" in rec.text)
+    check("stutter text names the frame count", "1600" in rec.text)
+    check("stutter fires only once for the same session",
+          codes(found).count("stutter") == 1)
+
+
+def test_stutter_rate_low_no_fire():
+    print("a low measured stutter rate: no stutter call")
+    summary = summary_with(
+        avg_fps=72.0, low_1pct_fps=65.0, frames_total=20000,
+        avg_frame_time_ms=13.9,
+        stutter_count=200, stutter_rate=0.01,
+        avg_gpu_temp_c=60.0, peak_gpu_temp_c=65.0,
+        avg_cpu_temp_c=60.0, peak_cpu_temp_c=65.0,
+        peak_ram_percent=50.0, ram_high_share=0.0,
+    )
+    found = advisor.analyse(summary)
+    check("no stutter at a 1% stutter rate",
+          "stutter" not in codes(found))
+
+
+def test_stutter_fallback_old_session():
+    print("old session without a measured rate: 1% low gap still works")
+    # Sessions recorded before stutter rates existed have
+    # stutter_rate None — the 1% Low gap judges them as before.
+    summary = summary_with(
+        avg_fps=72.0, low_1pct_fps=30.0, frames_total=20000,
+        avg_frame_time_ms=13.9,
+        stutter_count=0, stutter_rate=None,
+        avg_gpu_temp_c=60.0, peak_gpu_temp_c=65.0,
+        avg_cpu_temp_c=60.0, peak_cpu_temp_c=65.0,
+        peak_ram_percent=50.0, ram_high_share=0.0,
+    )
+    found = advisor.analyse(summary)
+    check("stutter fires on the 1% low gap without a rate",
+          "stutter" in codes(found))
+    rec = [r for r in found if r.code == "stutter"][0]
+    check("fallback text names the 1% low",
+          "30 FPS" in rec.text)
+
+
+def test_finish_copies_frame_time_depth():
+    print("finish() copies 0.1% low, percentiles and stutter")
+    rec = SessionRecorder("game.exe")
+    feed(rec, 65, gpu_temp_c=70.0, cpu_percent=50.0)
+    summary = rec.finish(FakeFpsStats(
+        average_fps=72.0, low_1pct_fps=60.0, low_01pct_fps=45.0,
+        frame_time_avg_ms=13.9, frame_time_median_ms=13.5,
+        frame_time_p95_ms=20.0, frame_time_p99_ms=25.0,
+        stutter_count=120, stutter_rate=0.003,
+        frames_total=8000))
+    check("0.1% low copied", summary.low_01pct_fps == 45.0)
+    check("median frame time copied",
+          summary.frame_time_median_ms == 13.5)
+    check("p95 frame time copied", summary.frame_time_p95_ms == 20.0)
+    check("p99 frame time copied", summary.frame_time_p99_ms == 25.0)
+    check("stutter count copied", summary.stutter_count == 120)
+    check("stutter rate copied", summary.stutter_rate == 0.003)
+
+
 def test_low_fps_triggers():
     print("below-60 FPS MUST trigger (GPU not pinned)")
     summary = summary_with(
@@ -342,7 +428,13 @@ def test_history_store_round_trip():
         feed(rec, 65, gpu_temp_c=70.0, cpu_percent=50.0)
         summary = rec.finish(FakeFpsStats(average_fps=72.0,
                                           low_1pct_fps=60.0,
+                                          low_01pct_fps=45.0,
                                           frame_time_avg_ms=13.9,
+                                          frame_time_median_ms=13.5,
+                                          frame_time_p95_ms=20.0,
+                                          frame_time_p99_ms=25.0,
+                                          stutter_count=120,
+                                          stutter_rate=0.003,
                                           frames_total=8000))
         check("save ok", store.save(summary) is True)
         loaded = store.load()
@@ -351,6 +443,11 @@ def test_history_store_round_trip():
         check("process kept", back.process_name == "game.exe")
         check("fps kept", back.avg_fps == 72.0)
         check("has_fps after load", back.has_fps is True)
+        check("0.1% low kept", back.low_01pct_fps == 45.0)
+        check("p99 frame time kept", back.frame_time_p99_ms == 25.0)
+        check("stutter kept",
+              back.stutter_count == 120
+              and back.stutter_rate == 0.003)
         check("mean kept", back.avg_gpu_temp_c == 70.0)
         # Corrupt file reads as empty history, never raises.
         with open(path, "w", encoding="utf-8") as fh:
@@ -392,6 +489,10 @@ def main():
         test_ram_high_triggers,
         test_stutter_triggers,
         test_stutter_needs_gap,
+        test_stutter_rate_triggers,
+        test_stutter_rate_low_no_fire,
+        test_stutter_fallback_old_session,
+        test_finish_copies_frame_time_depth,
         test_low_fps_triggers,
         test_session_too_short_gets_nothing,
         test_linux_mode_no_fps,

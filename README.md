@@ -87,35 +87,59 @@ or other Linux FPS replacement in this version.
 
 - **System overview** — CPU model, cores / threads, RAM, GPU name and VRAM,
   motherboard, OS, disks and uptime.
-- **Live cards** — CPU usage, CPU temperature, CPU clock, RAM used,
-  GPU usage, GPU temperature, GPU VRAM, GPU clock, GPU power, GPU fan
-  speed, disk read / write and network down / up.
-- **Live graphs** — scrolling 60-second line charts for CPU usage,
-  CPU temperature, GPU usage, GPU temperature and RAM usage (plus
-  FPS on Windows), updating every second.
-- **FPS tracking (Windows only)** — Current, Average and 1% Low FPS plus frame time
-  for any game, captured with PresentMon on Windows (see
-  "FPS tracking" below). Shows **N/A** when PresentMon is not
+- **Live cards** — CPU usage, CPU temperature, CPU clock, per-core
+  CPU usage (average and busiest core), hottest CPU core, RAM used,
+  GPU usage, GPU temperature, GPU hotspot, GPU VRAM, GPU clock,
+  GPU power, GPU fan speed, disk read / write and network down / up.
+- **Live graphs** — scrolling line charts for CPU usage,
+  CPU temperature, GPU usage, GPU temperature, GPU hotspot and RAM
+  usage (plus FPS and frame time on Windows), updating every second.
+  The charts show the last minute by default; Settings offers
+  5-minute and 30-minute windows too (see "Settings" below).
+- **FPS tracking (Windows only)** — Current, Average, 1% Low and
+  0.1% Low FPS plus frame time for any game, captured with
+  PresentMon on Windows (see "FPS tracking" below). A frame-time
+  graph shows every frame's time so stutters show up as spikes,
+  and the session summary counts stuttered frames. Pick the game
+  from your installed Steam library, use Detect, Browse... or
+  just type a process name. Shows **N/A** when PresentMon is not
   installed or no game is being tracked. The Linux build has no
   FPS features at all — see "Download (Linux)".
+- **In-game overlay** — a small always-on-top window with draggable
+  metric boxes (FPS, temperatures, usage…) that floats over your
+  game while you play, opened with the **Overlay** button or a
+  shortcut (Ctrl+Alt+O by default, Windows only). Your box layout
+  is saved and restored (see "In-game overlay" below).
+- **Top processes** — a Task Manager-style list of the hungriest
+  processes by CPU or memory, refreshing every 5 seconds (see
+  "Top processes" below).
+- **Deeper sensors** — per-core CPU usage and temperatures where
+  the platform exposes them, GPU hotspot / junction temperature
+  where the backend reports it, and minimum / average / maximum
+  per sensor since the app started, in **Sensor details** (see
+  "How the sensors work" below). Anything a sensor cannot provide
+  shows **N/A**, never a guessed number.
 - **Customise what you see** — show or hide any card, chart or the
   system overview, so the window only shows what you care about
   (see "Customise what you see" below).
 - **Session summaries** — when a game session ends, a summary pops
-  up with play time, average FPS, 1% Low FPS, average frame time,
-  average and peak GPU / CPU temperatures, GPU / CPU usage and peak
-  RAM usage. Past sessions are kept in **Sessions** and can be
-  revisited any time (see "Session summaries" below). On Linux the
-  summary covers hardware stats, with no FPS rows.
+  up with play time, average FPS, 1% Low and 0.1% Low FPS, average
+  / median / p95 / p99 frame time, stuttered frames, average and
+  peak GPU / CPU temperatures, GPU / CPU usage and peak RAM usage.
+  Past sessions are kept in **Sessions** and can be revisited any
+  time (see "Session summaries" below). On Linux the summary
+  covers hardware stats, with no FPS rows.
 - **Upgrade advisor** — each session is checked against sustained
   problems (not one-off spikes): a GPU or CPU that runs hot for a
   large share of the session, a CPU bottleneck, a maxed-out GPU,
   nearly-full RAM or stuttering frame times each get a plain-English
   recommendation with what to do about it (see "Upgrade advisor"
   below).
-- **Temperature alerts** — a clear warning while you play when the
-  GPU or CPU stays too hot for 10 seconds. Thresholds are yours to
-  set in Settings (see "Temperature alerts" below).
+- **Alert rules** — warnings while you play when readings stay
+  past a line you set: one rule can watch several readings at
+  once ("GPU temp above 80 °C and GPU usage above 90%"), and a
+  rule that fires stays active until you press **Resume normal**
+  (see "Alert rules" below).
 - **Minimise to tray** — closing the window can hide Raven Monitor
   in the system tray instead of quitting, so it keeps monitoring
   while you play (see "Minimise to tray" below).
@@ -204,11 +228,12 @@ anything you do not need, to reduce clutter.
 
 1. Click **Customise view** near the top of the window. It opens
    a panel with a checkbox for the system overview, for every
-   live card (CPU usage, CPU temp, CPU clock, RAM, GPU usage,
-   GPU temp, GPU VRAM, GPU clock, GPU power, GPU fan, disk,
-   network — plus FPS now, Average FPS, 1% Low FPS and Frame time
-   on Windows only) and for every chart (CPU usage, CPU temperature,
-   GPU usage, GPU temperature, RAM usage — plus FPS on Windows only).
+   live card (CPU usage, CPU temp, CPU clock, CPU cores, CPU core
+   temp, RAM, GPU usage, GPU temp, GPU hotspot, GPU VRAM, GPU clock,
+   GPU power, GPU fan, disk, network — plus FPS now, Average FPS,
+   1% Low FPS and Frame time on Windows only) and for every chart
+   (CPU usage, CPU temperature, GPU usage, GPU temperature,
+   GPU hotspot, RAM usage — plus FPS on Windows only).
    On Linux there are no FPS checkboxes at all.
 2. Untick anything you want to hide. It disappears immediately —
    hidden card rows collapse, and the chart grid reflows to the
@@ -243,34 +268,65 @@ see" above for where it lives).
 
 | Setting | Default | What it does |
 |---|---|---|
-| Temperature alerts | On | Warns you while you play when the GPU or CPU stays too hot for 10 seconds. |
-| GPU alert temperature | 85 °C | The GPU temperature that counts as too hot. |
-| CPU alert temperature | 90 °C | The CPU temperature that counts as too hot. |
+| Temperature alerts | On | Turns the alert rules on or off. The rules themselves live under **Alert rules…** below. |
+| Chart time window | 1 minute | How much history the charts show: the last minute, 5 minutes or 30 minutes. Longer windows show more of a session at a glance — the charts are downsampled for display, so they use barely any extra memory (a full 30-minute history is about 0.1 MB; drawing it adds a few MB while it is on screen). |
 | Minimise to tray | Off | Closing the window hides Raven Monitor in the system tray instead of quitting. |
 | Ask about a running game | On (Windows only) | When the app opens and a game looks like it is already running, ask whether to track it. |
 | Record gaming sessions | On | Keeps a history of your finished sessions so you can look back and compare them. |
 | Show session summary when a session ends | On | Pops up the summary when a game closes. Off means a quiet finish — sessions are still recorded and listed under **Sessions**. |
 | Upgrade advisor recommendations | On | Adds plain-English upgrade advice to session summaries. Off means just the raw numbers. |
+| In-game overlay | On | Shows the small always-on-top overlay window with live readings while you play. Off hides it entirely (the **Overlay** button then says so instead of opening it). |
+| Overlay shortcut | On (Windows only) | Lets the shortcut below open and close the overlay at any time, even while you are in a game. Off means only the **Overlay** button works. |
+| Overlay shortcut key | Ctrl+Alt+O (Windows only) | The key combination that opens and closes the overlay. Ctrl+Alt+O is the default because Ctrl+Shift+O is taken by AMD Software and Shift+Tab is Steam's overlay shortcut. If another program already uses your pick, the app says so in the status line and the button still works. |
 
 Which cards and charts are shown is not in Settings — that stays
 in **Customise view** at the top of the main window, and the
 Settings window has a button that opens it for you.
 
-## Temperature alerts
+## Alert rules
 
-While you play, Raven Monitor watches the GPU and CPU
-temperatures against the alert levels in Settings (85 °C GPU,
-90 °C CPU by default). A temperature has to *stay* above its
-level for 10 seconds before anything happens — a one-second
-spike while a game loads does nothing. When an alert fires, a
-red banner appears under the header with the temperature and the
-alert level, and the event is recorded: if a session is running,
-its summary shows how many alerts fired during it.
+While you play, Raven Monitor watches your readings against
+*rules* you can build yourself. Each rule is a plain-English
+sentence made of one or more conditions — a sensor, "above" or
+"below", and a threshold — joined by **all** (every condition
+must hold) or **any** (any one is enough). For example:
 
-After firing, a sensor must drop back below its level before it
-can alert again, so a card that stays hot does not spam you with
-one alert per second. A sensor reading **N/A** can never alert.
-Turn alerts off, or change the temperatures, in Settings.
+- "Alert when GPU temp is above 80 °C and GPU usage is above 90%"
+- "Alert when CPU temp is above 90 °C or RAM usage is above 90%"
+
+The two built-in rules are the old temperature alerts, unchanged:
+**GPU too hot** (GPU temp above 85 °C) and **CPU too hot** (CPU
+temp above 90 °C). You can edit, disable or delete them like any
+rule, and add your own. Conditions can watch GPU / CPU / GPU
+hotspot temperatures, GPU / CPU / RAM usage, FPS and frame time.
+
+A rule's conditions have to hold continuously for 10 seconds
+before anything happens — a one-second spike while a game loads
+does nothing. When a rule fires, a red banner appears under the
+header naming the rule and the readings that tripped it
+("GPU too hot — GPU temp is 87 °C (above 85 °C)"), and the event
+is recorded: if a session is running, its summary shows how many
+alerts fired during it. A rule can also show a tray notification
+when it fires, if you tick that box and the tray icon is running.
+
+**Latching:** a rule that fires stays active — banner up, marked
+as waiting for you — until you press **Resume normal**. It does
+not clear itself the moment a temperature dips for a second, so a
+card that keeps bouncing over the line cannot spam you, and you
+cannot miss an alert by looking away. Pressing Resume normal
+clears it; if the readings are still past the line, the rule
+needs another full 10 seconds before it can fire again. A rule
+can be set to not latch instead — then it behaves the old way:
+it fires once and re-arms as soon as its readings drop back,
+and its banner hides itself when they do.
+
+A sensor reading **N/A** can never alert. Turn alerts off in
+Settings, or open **Alert rules…** from the Settings → Alerts
+section to add, edit, enable, disable or delete rules (and
+restore the two built-in ones). Rules are saved to `config.json`;
+an old config without rules gets the built-in ones, with its old
+GPU / CPU alert temperatures carried over, so updating never
+silently changes your alert levels.
 
 ## Minimise to tray
 
@@ -294,17 +350,111 @@ the option is greyed out in Settings, closing the window quits
 normally, and nothing breaks. (It is commented out in
 `requirements.txt`, like the Windows-only `wmi` package.)
 
+## In-game overlay
+
+Click **Overlay** in the tools bar (or press the shortcut) to
+open a small always-on-top window that shows live readings
+while a game runs — no need to alt-tab back to the main window.
+It contains one box per metric: FPS, average FPS and frame time
+on Windows, plus GPU temp, CPU temp, GPU / CPU usage, RAM usage,
+GPU / CPU clock, GPU power and GPU fan on both platforms.
+
+- **Add a box** — click **+ Add** in the overlay's header and
+  pick a metric. Every metric can appear once.
+- **Move a box** — drag it by its title bar (or anywhere on the
+  box except its ✕ button) to anywhere inside the overlay window.
+  Drag the header bar to move the whole window, and the ◢ grip
+  in the bottom-right corner to resize it.
+- **Remove a box** — click the ✕ on the box.
+- Your layout — which boxes, where they are, and the window's
+  size and position — is saved to `config.json` automatically
+  and restored next time you open the overlay.
+
+**The shortcut** — Ctrl+Alt+O by default — opens and closes
+the overlay at any time, even while you are in a game. It is
+Windows-only, and you can change the key (or turn the shortcut
+off) in Settings → Overlay. Ctrl+Alt+O was chosen because
+Ctrl+Shift+O is AMD Software's overlay shortcut and Shift+Tab
+is Steam's. If another program already uses your chosen key,
+the app says so in the status line and the **Overlay** button
+keeps working. On Linux there is no global shortcut: use the
+**Overlay** button instead.
+
+**An honest limitation — please read this before expecting
+magic:** the overlay is a normal always-on-top window, so it
+shows over **borderless and windowed** games, but it **cannot
+draw over exclusive-fullscreen games**. Drawing over a
+fullscreen game would need a hook into the graphics API
+(DirectX / Vulkan) — the approach MSI Afterburner and similar
+tools use — which is a much bigger piece of work and can trip
+anti-cheat systems. If your game runs in exclusive fullscreen,
+switch it to borderless windowed mode and the overlay will
+appear. The overlay reads the same live data as the main
+window; it does not sample anything twice.
+
+## Top processes
+
+Click **Processes** in the tools bar to open a Task
+Manager-style list of the hungriest processes on your PC —
+name, CPU % and memory use — sorted by CPU or memory (click a
+column heading to switch). It refreshes every 5 seconds, not
+every second: listing every process is far heavier than reading
+one sensor, and a 5-second cadence still catches a runaway
+process while it is happening. The window shows how many
+processes it saw and how long the refresh took.
+
+One quirk to know about: CPU % may show 0.0% for every process
+on the very first pass, because the reading is measured since
+the previous check and there was no previous check yet. The
+next refresh, 5 seconds later, shows real numbers — the window
+says so, rather than pretending the first numbers are
+meaningful.
+
+## Sensor details
+
+Click **Sensor details** in the tools bar for a live table of
+minimum / average / maximum per sensor since the app started
+(or since **Clear history**, which resets them): CPU usage, CPU
+temp, GPU usage, GPU temp, GPU hotspot, RAM usage, and FPS on
+Windows. Below that, every CPU core gets its own row with its
+current usage and temperature (where a per-core temperature
+sensor exists). A sensor with no readings shows —, never a
+made-up zero. See "How the sensors work" below for which
+sensors exist on which platform.
+
 ## How the sensors work
 
 | Sensor | How it is read |
 |---|---|
 | CPU usage, clock, RAM, disk, network, uptime | `psutil` |
+| Per-core CPU usage | `psutil` (`cpu_percent(percpu=True)`) — all cores, both platforms |
+| Per-core CPU temperatures | Intel `coretemp` "Core N" sensors on Linux; LibreHardwareMonitor "CPU Core #N" sensors on Windows. AMD on Linux has no per-core temperature sensor — only the package temperature (Tctl) is exposed — so per-core temps show **N/A** there, while the package temp still reads. |
+| GPU hotspot / junction temperature | AMD `amd-smi` "junction" and `rocm-smi` "Temperature (Sensor junction)" on Linux; LibreHardwareMonitor "GPU Hot Spot" on Windows. `nvidia-smi` does **not** expose a hotspot reading, so NVIDIA cards show **N/A** for the hotspot — there is no honest way to get it from the NVIDIA driver tool. (LibreHardwareMonitor can report it for an NVIDIA card on Windows if it exposes the sensor.) |
 | GPU stats (NVIDIA) | `nvidia-smi`, which ships with the NVIDIA driver. No extra software or login needed. |
 | GPU stats (AMD) | `amd-smi` (newer AMD GPUs / ROCm 7+), or the older `rocm-smi` on Linux. LibreHardwareMonitor over WMI on Windows is a fallback. |
 | GPU stats (Intel Arc / Data Center) | `xpu-smi` (Intel XPU Manager). LibreHardwareMonitor over WMI on Windows is a fallback. |
 | GPU name / VRAM only (any vendor, no tool) | `Win32_VideoController` on Windows — name and VRAM only; live stats show **N/A**. |
 | CPU temperature (Windows) | LibreHardwareMonitor (or OpenHardwareMonitor) running, read over WMI. See below. |
 | CPU temperature (Linux) | `psutil.sensors_temperatures()` where the kernel exposes it. |
+| Min / average / max per sensor | Tracked in the collector since the app started (or since **Clear history**); shown in **Sensor details**. A sensor with no readings has no entry — never a zero. |
+| SSD health (SMART) | **Not included — see below.** |
+
+### SSD health — why it is not included
+
+SSD health (SMART % life remaining) was investigated and
+deliberately left out. There is no dependency-free, safe,
+cross-platform way to read it from Python: `psutil` does not
+expose SMART data at all, and the usual tool — `smartctl` —
+is an optional external program that needs administrator / root
+access, is not installed by default on either platform, and
+reads raw drive data. Bundling a SMART reader would mean a new
+dependency, admin rights, and per-drive quirks, for one number
+that most users check once in a blue moon. If enough people
+ask for it, the honest way to add it is as an *optional*
+external-tool integration (read `smartctl` output when it is
+installed, show **N/A** when it is not) — not by faking a
+value. Until then, the README says so plainly instead of
+pretending the feature exists.
 
 ### GPU support
 
@@ -313,15 +463,20 @@ then Intel — and fills in any gaps from LibreHardwareMonitor on
 Windows. A field the available tools cannot provide stays **N/A**
 rather than being guessed.
 
-| GPU | Tool | Temp | Load | VRAM | Clock | Power | Fan |
-|---|---|---|---|---|---|---|---|
-| NVIDIA | `nvidia-smi` | Yes | Yes | Yes | Yes | Yes | Yes |
-| AMD | `amd-smi` (Linux / ROCm 7+) | Yes | Yes | Yes | Yes | Yes | Yes |
-| AMD | `rocm-smi` (Linux, older) | Yes | Yes | Yes | Yes | Yes | Yes |
-| AMD | LibreHardwareMonitor (Windows) | Yes | Yes | Best effort | Yes | Yes | Best effort |
-| Intel Arc / Data Center | `xpu-smi` | Yes | Sometimes* | Yes | Sometimes* | Yes | Often N/A |
-| Intel Arc | LibreHardwareMonitor (Windows) | Yes | Yes | Best effort | Yes | Yes | Best effort |
-| Any, no tool installed | `Win32_VideoController` (Windows) | N/A | N/A | Name + VRAM only | N/A | N/A | N/A |
+| GPU | Tool | Temp | Hotspot | Load | VRAM | Clock | Power | Fan |
+|---|---|---|---|---|---|---|---|---|
+| NVIDIA | `nvidia-smi` | Yes | No† | Yes | Yes | Yes | Yes | Yes |
+| AMD | `amd-smi` (Linux / ROCm 7+) | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| AMD | `rocm-smi` (Linux, older) | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| AMD | LibreHardwareMonitor (Windows) | Yes | Yes | Yes | Best effort | Yes | Yes | Best effort |
+| Intel Arc / Data Center | `xpu-smi` | Yes | No | Sometimes* | Yes | Sometimes* | Yes | Often N/A |
+| Intel Arc | LibreHardwareMonitor (Windows) | Yes | Yes | Yes | Best effort | Yes | Yes | Best effort |
+| Any, no tool installed | `Win32_VideoController` (Windows) | N/A | N/A | N/A | Name + VRAM only | N/A | N/A | N/A |
+
+† `nvidia-smi` has no hotspot field, so the GPU hotspot card
+and chart show **N/A** on NVIDIA — the only honest reading
+there. LibreHardwareMonitor on Windows can report a hot spot
+for an NVIDIA card if it exposes the sensor.
 
 \* On some consumer Intel Arc drivers, utilisation, clock and fan
 read **N/A** from `xpu-smi` — a driver telemetry limit, not a bug.
@@ -369,7 +524,33 @@ events on your own machine.
 | FPS now | Frames presented in the last 1 second. |
 | Average FPS | 1000 divided by the mean frame time over the session — the standard PresentMon way of computing mean FPS. |
 | 1% Low FPS | The FPS during the worst 1% of frames. Each frame contributes its own FPS (1000 / its frame time); the 1st percentile of those per-frame FPS values is the 1% Low. Computed over the current session (up to the most recent 10,000 frames). Needs at least 100 frames, otherwise it shows **N/A**. |
+| 0.1% Low FPS | The FPS during the worst 0.1% of frames — the same idea, for the very worst hitches. Needs at least 1,000 frames (0.1% of 1,000 is one frame, so with fewer there is not even one frame in the tail to measure); otherwise it shows **N/A**. |
 | Frame time | The most recent frame's time in ms (16.7 ms ≈ 60 FPS, 8.3 ms ≈ 120 FPS). |
+
+### Frame-time graph and stutter
+
+Next to the FPS chart is a **Frame time** chart: one point per
+frame, in ms, over the same time window — a stutter shows up as
+a spike, which is exactly what a hitch looks like on a chart.
+The charts show the last minute by default; Settings offers
+5-minute and 30-minute windows (the longer windows are
+downsampled for display, so they stay fast and use barely any
+extra memory).
+
+The session summary also reports frame-time depth, all computed
+over the session (up to the most recent 10,000 frames):
+
+- **Median, p95 and p99 frame time** — the typical frame, and
+  how bad the slow tail gets.
+- **Stutter** — a frame counts as a stutter when it takes more
+  than **twice the session median frame time** (the CapFrameX-style
+  rule: a single hitch that takes twice as long as a typical
+  frame is felt as a hitch). The summary shows how many frames
+  stuttered and what share of frames that was. The upgrade
+  advisor flags a session when **5% or more** of its frames
+  stuttered; sessions recorded before stutter rates existed
+  fall back to the old rule (1% Low under 60% of the average
+  FPS).
 
 ### How it works
 
@@ -407,8 +588,10 @@ yourself:
    (e.g. `game.exe`), or click **Detect** to fill in the
    foreground window's process, or click **Browse...** to pick the
    game's `.exe` file (only its name is used, since PresentMon
-   matches by process name), then click **Start FPS tracking**.
-   Click **Stop FPS tracking** (or close the game) to stop.
+   matches by process name), or click **Games** to pick from your
+   installed Steam games — see "Steam library" below — then click
+   **Start FPS tracking**. Click **Stop FPS tracking** (or close
+   the game) to stop.
 
    **If a game is already running** when you open Raven Monitor, the
    app asks about 1.5 seconds after launch: "`<name>` is running —
@@ -434,6 +617,42 @@ PresentMon installed, all FPS cards show **N/A** and the rest of
 the app works normally. On Linux the FPS cards, chart and tracking
 row are removed from the app entirely (see "Download (Linux)") —
 there is nothing to show N/A, and no FPS columns in the CSV log.
+
+### Steam library
+
+Clicking **Games** in the "Game / process" row lists the games
+Steam has installed on your PC, alphabetically, with their
+install size when Steam records it. Type in the search box to
+filter the list. Choosing a game fills in the process to track;
+if that game is running right now, the app offers to start
+tracking it immediately.
+
+How it finds your games — entirely on your own machine, with no
+network access and no Steam login: Raven Monitor reads Steam's
+own `libraryfolders.vdf` file to find all your library folders,
+then each library's `appmanifest_<id>.acf` files for the game
+name, app ID and install folder. Steam itself is found from its
+usual install folders (and the Windows registry). The exe to
+track is picked from the game's install folder with a simple
+heuristic: an exe whose name matches the game or folder name
+wins, a top-level exe beats a nested one, and the largest file
+breaks ties — while uninstallers, setup tools, launchers, crash
+handlers, redistributables and similar helpers are skipped, as
+are the redistributable folders themselves. The pick is always
+shown in the target field, so if it ever chooses wrong you can
+correct it with Detect / Browse... or by typing a name.
+
+Limits: only games Steam has installed are listed — games from
+other launchers, and games Steam has not finished downloading,
+do not appear. A game whose install folder holds no plausible
+exe cannot be picked (the app says so instead of guessing). The
+picker is Windows-only, like FPS tracking itself: on Linux there
+is no Games button, since there is nothing to track.
+
+If a game is already running when you open Raven Monitor, the
+launch prompt shows its proper Steam name ("Elden Ring") instead
+of the raw exe name, when the running exe matches a game in
+your Steam library.
 
 ### Limitations
 
@@ -464,11 +683,13 @@ The summary shows:
 
 | Row | Meaning |
 |---|---|
-| Average FPS / 1% Low FPS / Avg frame time | Windows only, from the tracked game. On Linux these rows are omitted, not shown as N/A. |
+| Average FPS / 1% Low FPS / 0.1% Low FPS | Windows only, from the tracked game. On Linux these rows are omitted, not shown as N/A. |
+| Avg frame time / Median / p95 / p99 | Windows only. How long frames took on average, typically, and in the slow tail. |
+| Stutter | Windows only. How many frames took more than twice the median frame time, and what share of frames that was. |
 | Avg / Peak GPU temp, Avg / Peak CPU temp | Session averages and worst moments. |
 | Avg GPU usage, Avg CPU usage | How hard each part worked across the session. |
 | Peak RAM usage | The highest RAM use reached. |
-| Temp alerts | How many temperature alerts fired during the session (only shown when at least one fired). |
+| Alerts | How many alert rules fired during the session (only shown when at least one fired). |
 
 ### Sharing and comparing sessions
 
@@ -511,7 +732,7 @@ to do about it:
 | CPU is holding the GPU back | CPU at 95%+ for 50%+ of the session while the GPU averaged under 70% | A faster CPU would help; a better graphics card mostly would not. |
 | GPU is the limit | GPU at 95%+ for 50%+ of the session and average FPS under 60 | Lower settings now; a graphics card upgrade is the long-term fix. |
 | RAM is nearly full | RAM at 90%+ for 25%+ of the session | Adding more RAM would help. |
-| Stuttering | 1% Low FPS under 60% of the average FPS | Lower the most demanding settings, close background apps. |
+| Stuttering | 5%+ of frames took over twice the median frame time (older sessions: 1% Low FPS under 60% of the average FPS) | Lower the most demanding settings, close background apps. |
 | Below 60 FPS on average | Average FPS under 60, without the GPU being pinned | Lower settings or try upscaling (DLSS / FSR) before buying anything. |
 
 A sensor that reads **N/A** is never used to recommend anything —
@@ -526,15 +747,23 @@ All thresholds are named constants at the top of
 | Feature | Windows | Linux |
 |---|---:|---:|
 | CPU / RAM / disk / network / uptime | Yes | Yes |
+| Per-core CPU usage | Yes | Yes |
+| Per-core CPU temperatures | Yes, with LibreHardwareMonitor | Intel `coretemp` only; AMD has no per-core sensor (package temp only) |
+| GPU hotspot | Yes, with LibreHardwareMonitor (NVIDIA: **N/A** — `nvidia-smi` has no hotspot field) | AMD only (`amd-smi` / `rocm-smi` junction); NVIDIA and Intel: **N/A** |
+| Min / average / max per sensor (Sensor details) | Yes | Yes |
+| In-game overlay | Yes — hardware + FPS boxes; global shortcut Ctrl+Alt+O | Yes — hardware boxes only, no FPS; no global shortcut (use the **Overlay** button) |
+| Top processes | Yes | Yes |
 | GPU (NVIDIA, via `nvidia-smi`) | Yes | Yes, if `nvidia-smi` is installed |
 | GPU (AMD, via `amd-smi` / `rocm-smi`) | Via LibreHardwareMonitor (see above) | Yes, if `amd-smi` / `rocm-smi` is installed |
 | GPU (Intel Arc, via `xpu-smi`) | Yes, if `xpu-smi` is installed, else LibreHardwareMonitor | Yes, if `xpu-smi` is installed |
 | GPU name / VRAM only (no tool) | Yes (`Win32_VideoController`) | No — needs a vendor tool |
 | CPU temperature | With LibreHardwareMonitor (see above) | Where the kernel exposes a sensor |
 | FPS tracking | Yes, with PresentMon (see above) | No — not included in the Linux build; no FPS cards, chart or tracking row |
+| Steam game picker | Yes | No — hidden with the FPS row; sessions are labelled by hand instead |
 | Session summaries | Yes — automatic with FPS tracking, or by hand | Yes — by hand with **Start session**; hardware stats only, no FPS rows |
 | Upgrade advisor | Yes | Yes — hardware rules only (no FPS rules without FPS data) |
-| Temperature alerts | Yes | Yes, wherever a temperature sensor is available |
+| Chart time windows (1 / 5 / 30 min) | Yes | Yes |
+| Alert rules | Yes | Yes, wherever a temperature sensor is available |
 | Minimise to tray | Yes, with the optional `pystray` package | With `pystray` and a system tray; otherwise the option is off and closing quits normally |
 | Share session card / compare sessions | Yes | Yes |
 | Settings window | Yes (game prompt setting is Windows-only) | Yes (no game prompt setting — no FPS tracking) |
@@ -557,7 +786,11 @@ Raven-Monitor/
 ├── raven_monitor/
 │   ├── __init__.py
 │   ├── collector.py           # All sensor reading (psutil, vendor GPU tools, WMI)
+│   ├── overlay.py             # In-game overlay: draggable metric boxes, layout save/load
+│   ├── hotkey.py              # Global overlay shortcut (Win32 RegisterHotKey, Windows only)
+│   ├── processes.py           # Top processes: cached, throttled listing (psutil only)
 │   ├── fps.py                 # FPS tracking via PresentMon (Windows)
+│   ├── steam.py               # Steam library detection: VDF parsing, installed games, exe picking
 │   ├── session.py             # Gaming session recording, summaries, sessions.json history
 │   ├── advisor.py             # Upgrade advisor: sustained-problem rules over a session
 │   ├── alerts.py              # Live temperature alerts: sustained-heat timing, re-arming
@@ -566,7 +799,7 @@ Raven-Monitor/
 │   ├── tray.py                # Minimise to tray (optional pystray backend)
 │   ├── paths.py               # Project-root resolution (exe folder when frozen)
 │   ├── settings.py            # Visibility toggles + feature settings: defaults, load/save config.json
-│   └── app.py                 # tkinter + matplotlib UI, charts, controls, Customise view, Settings
+│   └── app.py                 # tkinter + matplotlib UI, charts, controls, Customise view, Settings, overlay / processes / sensor-details windows
 ├── requirements.txt
 ├── README.md
 ├── THIRD-PARTY-NOTICES.txt  # PresentMon MIT licence (bundled in the zip)
@@ -580,17 +813,17 @@ Releases are built automatically by GitHub Actions — no Windows
 machine needed. To publish one:
 
 ```powershell
-git tag v1.1.0
-git push origin v1.1.0
+git tag v1.3.0
+git push origin v1.3.0
 ```
 
 Pushing a tag matching `v*.*.*` triggers both the Windows build
-and the Linux build; a few minutes later a release called `v1.1.0`
+and the Linux build; a few minutes later a release called `v1.3.0`
 appears on the
 [Releases page](https://github.com/raven93939/Raven-Monitor/releases)
-with `RavenMonitor.exe` and the `RavenMonitor-v1.1.0-windows.zip`
+with `RavenMonitor.exe` and the `RavenMonitor-v1.3.0-windows.zip`
 (bundled PresentMon) attached, plus the separate Linux download
-`RavenMonitor-v1.1.0-linux.tar.gz` (a Linux binary, not a `.exe` —
+`RavenMonitor-v1.3.0-linux.tar.gz` (a Linux binary, not a `.exe` —
 no FPS tracking on Linux). You can also run either workflow
 manually from the repo's **Actions** tab (Run workflow) — that
 uploads the files as workflow artifacts without creating a release,
@@ -628,11 +861,172 @@ rather than plotted as zero.
 or edited into something invalid, the app falls back to showing
 everything. Just open **Customise view** and set it up again.
 
+**The overlay does not appear over my game** — the overlay is a
+topmost window: it shows over borderless and windowed games, but
+not over exclusive-fullscreen games. Switch the game to
+borderless windowed mode (see "In-game overlay"). If the overlay
+does not open at all, check Settings → Overlay is on.
+
+**The overlay shortcut does nothing** — the shortcut is Windows
+only; on Linux use the **Overlay** button. On Windows, check
+Settings → Overlay: both the overlay and the shortcut need to be
+on, and the status line says if your chosen key is already used
+by another program — pick a different one from the list.
+
+**GPU hotspot shows N/A** — `nvidia-smi` has no hotspot field,
+so NVIDIA cards show **N/A** for the hotspot. AMD cards report
+it from `amd-smi` / `rocm-smi` (Linux) or LibreHardwareMonitor
+(Windows). See "How the sensors work".
+
+**CPU core temp shows N/A** — per-core temperatures need Intel
+`coretemp` on Linux or LibreHardwareMonitor on Windows. AMD on
+Linux exposes only the package temperature, so per-core temps
+show **N/A** there while the package temp still reads.
+
 **`ModuleNotFoundError: psutil` / `matplotlib`** — make sure the virtual
 environment is activated (`.venv\Scripts\activate`) before running
 `pip install -r requirements.txt`.
 
 ## Changelog
+
+### v1.3.0 — 2026-12-06
+
+- **Frame-time depth:** a new **Frame time** chart next to the
+  FPS chart plots each frame's time in ms, so stutters show up as
+  spikes (Windows only — on Linux the chart does not appear at
+  all, like the FPS chart). A new **0.1% Low FPS** card sits next
+  to Average and 1% Low on the FPS row and in the session summary:
+  the FPS during the worst 0.1% of frames, needing at least 1,000
+  frames (0.1% of 1,000 is one frame — with fewer there is not
+  even one frame in the tail to measure), otherwise **N/A**. The
+  session summary also shows median, p95 and p99 frame time, and
+  **stutter analysis**: a frame counts as a stutter when it takes
+  more than twice the session median frame time (the CapFrameX-style
+  rule), with the count and the share of frames that stuttered.
+  The upgrade advisor flags a session when 5%+ of its frames
+  stuttered; sessions recorded before stutter rates existed fall
+  back to the old rule (1% Low under 60% of the average FPS).
+  The frame store stays capped at 10,000 frames, exactly as
+  before. Comparing two sessions now includes 0.1% Low, p99 frame
+  time and stuttered frames, and the shareable session report
+  includes them too.
+- **Richer alerts — alert rules:** the old GPU / CPU temperature
+  alerts are now rules you can build yourself. Each rule is a
+  plain-English sentence of one or more conditions (a sensor,
+  "above" or "below", and a threshold) joined by **all** or
+  **any** — for example "Alert when GPU temp is above 80 °C and
+  GPU usage is above 90%". Conditions can watch GPU / CPU / GPU
+  hotspot temperatures, GPU / CPU / RAM usage, FPS and frame time
+  (up to four per rule). Rules live in **Alert rules…** from
+  Settings → Alerts, with add / edit / enable / disable / delete
+  and a live plain-English preview, and are saved to
+  `config.json`. The two built-in rules are the old alerts,
+  unchanged (GPU too hot at 85 °C, CPU too hot at 90 °C), and an
+  old config's alert temperatures are carried into them on
+  upgrade. A rule's conditions still have to hold for 10 seconds
+  before firing, and a missing (**N/A**) sensor can never alert.
+- **Latching alerts:** a rule that fires now stays active — banner
+  up, marked as waiting for you — until you press **Resume
+  normal**. It does not clear itself the moment a temperature
+  dips for a second, and dismissing the banner never clears a
+  latched rule. After resuming, a rule whose readings are still
+  past the line needs another full 10 seconds before it can fire
+  again. A rule can be set to not latch instead, which keeps the
+  old behaviour: it fires once, re-arms when its readings drop
+  back, and its banner hides itself. The banner names the rule
+  and the readings that tripped it, with each threshold beside
+  its value ("GPU too hot — GPU temp is 87 °C (above 85 °C)").
+  A rule can also show a tray notification when it fires (needs
+  the tray icon running).
+- **Chart time windows:** Settings → Chart time window offers
+  the last minute (the default, unchanged), 5 minutes or
+  30 minutes. Longer windows are downsampled for display (at
+  most 300 points per line; the frame-time chart keeps each
+  bucket's maximum so a stutter spike is never thinned away),
+  and history is hard-bounded to the longest window — a full
+  30-minute history costs about 0.1 MB, and drawing it a few MB
+  while it is on screen. Switching windows no longer rebuilds
+  the chart figure, so it costs almost nothing.
+- **Chart grid fix:** with the FPS and frame-time charts, Windows
+  now shows 8 charts in two rows of four. The grid previously
+  topped out at six cells (two rows of three), which could
+  silently drop the last charts when all of them were visible.
+
+Also in this release:
+
+- **In-game overlay:** a new **Overlay** button opens a small
+  always-on-top window with draggable metric boxes (FPS, average
+  FPS and frame time on Windows; GPU temp, CPU temp, GPU / CPU
+  usage, RAM, GPU / CPU clock, GPU power and GPU fan on both
+  platforms). Add boxes from the **+ Add** picker, drag any box
+  by its title bar to anywhere in the window, drag the header
+  to move the window, resize with the ◢ grip — and the layout
+  (boxes, positions, window size and position) is saved to
+  `config.json` and restored. A global shortcut,
+  **Ctrl+Alt+O** by default, opens and closes the overlay at any
+  time (Windows only, via Win32 `RegisterHotKey` — no new
+  dependency; change the key or turn it off in Settings →
+  Overlay). The shortcut never crashes the app if it cannot be
+  registered — the reason goes in the status line and the button
+  keeps working. On Linux there is no global shortcut, so the
+  button is the way in, and the overlay shows hardware boxes
+  only. Honest limitation, stated in the app and the README: the
+  overlay is a topmost window, so it shows over borderless and
+  windowed games but **cannot** draw over exclusive-fullscreen
+  games (that needs a graphics-API hook, which also risks
+  anti-cheat blocks) — switch the game to borderless windowed
+  and it appears.
+- **Top processes:** a new **Processes** button opens a Task
+  Manager-style list of the hungriest processes by CPU or
+  memory (click a column heading to sort), refreshing every 5
+  seconds from a cached listing — enumerating processes every
+  second would be far too expensive. The first pass may show
+  0.0% CPU (the reading needs a previous check to measure
+  against); the next refresh shows real numbers. `psutil` only,
+  no new dependency.
+- **Deeper sensors:** per-core CPU usage (average and busiest
+  core on a new **CPU cores** card) and per-core temperatures
+  (hottest core on a new **CPU core temp** card, every core in
+  **Sensor details**) where the platform exposes them — Intel
+  `coretemp` on Linux, LibreHardwareMonitor on Windows; AMD on
+  Linux has no per-core temperature sensor, so it shows **N/A**
+  there. GPU hotspot / junction temperature on a new
+  **GPU hotspot** card and chart — from `amd-smi` / `rocm-smi`
+  on Linux and LibreHardwareMonitor on Windows; `nvidia-smi`
+  has no hotspot field, so NVIDIA shows **N/A** for it, and
+  the README says why. **Sensor details** (new button) shows
+  minimum / average / maximum per sensor since the app started
+  (or since **Clear history**) plus every core's usage and
+  temperature, live. Every new sensor follows the same **N/A**
+  discipline as the rest of the app — no sensor, no number —
+  and the new cards and chart respect the Customise view
+  toggles. SSD health was investigated and deliberately left
+  out (no dependency-free, safe cross-platform SMART read —
+  `psutil` has none and `smartctl` is an optional external tool
+  needing admin / root); the README explains why instead of
+  faking a value.
+- Steam library detection: a new **Games** button in the "Game /
+  process" row lists the games Steam has installed on your PC,
+  alphabetically with install sizes, and searchable. Choosing a
+  game fills in the process to track — and if that game is
+  running, the app offers to start tracking it right away. Games
+  are found entirely on your own machine, with no network access
+  and no Steam login: Steam's `libraryfolders.vdf` gives the
+  library folders and each library's `appmanifest_<id>.acf`
+  files give the game name, app ID and install folder (both
+  parsed with a small VDF parser in the new
+  `raven_monitor/steam.py`, no new dependencies). The exe to
+  track is picked from the game's folder — name match wins,
+  top-level beats nested, largest breaks ties — while
+  uninstallers, setup tools, launchers, crash handlers and
+  redistributables are skipped. If Steam is not installed, or
+  no games are found, the picker says so plainly and Detect /
+  Browse / typing a name keep working. The launch-time "Game
+  detected?" prompt now shows a Steam game's proper name
+  ("Elden Ring") instead of its exe name when the running game
+  matches your library. The picker is Windows-only, like FPS
+  tracking itself: on Linux there is no Games button, and a
+  hand-started session is still just labelled by hand.
 
 ### v1.1.0 — 2026-12-06
 
@@ -759,15 +1153,17 @@ environment is activated (`.venv\Scripts\activate`) before running
   the zip download, or installed separately for the standalone exe;
   some games / anti-cheat systems block frame capture. The Linux
   build has no FPS features at all (no MangoHud replacement).
-- No per-core temperatures, no per-process list, no live alerts
-  during a session beyond the temperature banner — the upgrade
-  advisor in v1.1.0 gives recommendations after a session, rather
-  than alerting live, and the temperature alerts warn about heat
-  only, not about usage or FPS.
+- No live alerts during a session beyond the temperature banner —
+  the upgrade advisor in v1.1.0 gives recommendations after a
+  session, rather than alerting live, and the temperature alerts
+  warn about heat only, not about usage or FPS.
 - Fan speed and power come from the vendor GPU tool (or
   LibreHardwareMonitor), so they are GPU-only.
   CPU fan speed is not reported in v1.
-- The app is a desktop window, not a game overlay.
+- The overlay is a topmost window, not a graphics-API hook: it
+  shows over borderless / windowed games, not over
+  exclusive-fullscreen games (see "In-game overlay").
+- SSD health is not reported (see "How the sensors work" for why).
 
 ## Licence
 

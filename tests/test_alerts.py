@@ -54,9 +54,11 @@ def main():
     check("fired event carries the threshold",
           fired[0].threshold_c == 85.0)
     check("fired event title reads plainly",
-          fired[0].title == "GPU temperature high")
+          fired[0].title == "GPU too hot")
     check("fired event message has the numbers",
           "87" in fired[0].message and "85" in fired[0].message)
+    check("fired event says why, in plain English",
+          "GPU temp is above 85" in fired[0].detail)
 
     # -- no spam while it stays hot ----------------------------------
     check("staying hot does not fire again",
@@ -64,13 +66,25 @@ def main():
     check("still hot a minute later: still silent",
           alerts.update(90.0, None, 1080.0) == [])
 
-    # -- re-arm: must drop below, then hold again --------------------
-    check("dropping below re-arms silently",
+    # -- latching: dropping below does NOT re-arm --------------------
+    # The built-in rules latch (see alerts.py): once a rule fires
+    # it stays active until the user presses "Resume normal", so
+    # a dip below the line never silently re-arms it.
+    check("dropping below does not re-arm a latched rule",
           alerts.update(60.0, None, 1081.0) == [])
-    check("first hot tick after re-arm does not fire",
+    check("rule is still latched after the drop",
+          alerts.is_alerting is True)
+    check("heating again while latched: silent",
           alerts.update(87.0, None, 1100.0) == [])
+    check("still silent after another 10s hot",
+          alerts.update(87.0, None, 1110.0) == [])
+    alerts.resume_all()
+    check("resume clears the latch",
+          alerts.is_alerting is False)
+    check("first hot tick after resume does not fire",
+          alerts.update(87.0, None, 1120.0) == [])
     check("second sustained crossing fires again",
-          len(alerts.update(87.0, None, 1110.0)) == 1)
+          len(alerts.update(87.0, None, 1130.0)) == 1)
 
     # -- exactly at the threshold counts as hot ----------------------
     alerts = TemperatureAlerts()

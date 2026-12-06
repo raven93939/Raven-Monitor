@@ -87,6 +87,8 @@ def main():
           controller.stop() is None)
     check("notify on a dead controller is safe",
           controller.notify_once("t", "m") is None)
+    check("notify() on a dead controller is safe",
+          controller.notify("t", "m") is None)
 
     # -- icon image draws without a backend ------------------------------
     image = tray.make_icon_image()
@@ -119,6 +121,14 @@ def main():
         controller.notify_once("Raven Monitor", "Still running")
         check("notify fires exactly once",
               icon.notified == [("Raven Monitor", "Still running")])
+        # notify() is the per-alert balloon: it may fire every
+        # time, unlike notify_once.
+        controller.notify("Raven Monitor — alert", "GPU too hot")
+        controller.notify("Raven Monitor — alert", "GPU too hot")
+        check("notify() fires every time",
+              icon.notified[-2:] == [
+                  ("Raven Monitor — alert", "GPU too hot"),
+                  ("Raven Monitor — alert", "GPU too hot")])
         check("second start() is a no-op success",
               controller.start() is True)
         controller.stop()

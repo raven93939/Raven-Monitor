@@ -45,7 +45,13 @@ def summary(**overrides):
         sample_count=600,
         avg_fps=72.0,
         low_1pct_fps=50.0,
+        low_01pct_fps=38.0,
         avg_frame_time_ms=13.9,
+        frame_time_median_ms=13.5,
+        frame_time_p95_ms=20.0,
+        frame_time_p99_ms=25.0,
+        stutter_count=120,
+        stutter_rate=0.003,
         frames_total=43000,
         avg_gpu_temp_c=64.0,
         peak_gpu_temp_c=74.0,
@@ -62,7 +68,10 @@ def summary(**overrides):
 def main():
     better = summary(
         duration_seconds=660.0, avg_fps=80.0, low_1pct_fps=55.0,
-        avg_frame_time_ms=12.5, avg_gpu_temp_c=60.0, peak_gpu_temp_c=70.0,
+        low_01pct_fps=44.0,
+        avg_frame_time_ms=12.5, frame_time_p99_ms=20.0,
+        stutter_count=40, stutter_rate=0.001,
+        avg_gpu_temp_c=60.0, peak_gpu_temp_c=70.0,
         avg_cpu_temp_c=39.0, peak_cpu_temp_c=55.0,
         avg_gpu_util_percent=92.0, avg_cpu_util_percent=45.0,
         peak_ram_percent=71.0)
@@ -75,9 +84,18 @@ def main():
     check("1% low up is better",
           rows["1% Low FPS"].delta_text == "+5 FPS"
           and rows["1% Low FPS"].verdict == "better")
+    check("0.1% low up is better",
+          rows["0.1% Low FPS"].delta_text == "+6 FPS"
+          and rows["0.1% Low FPS"].verdict == "better")
     check("frame time down is better",
           rows["Avg frame time"].delta_text == "-1.4 ms"
           and rows["Avg frame time"].verdict == "better")
+    check("p99 frame time down is better",
+          rows["Frame time p99"].delta_text == "-5.0 ms"
+          and rows["Frame time p99"].verdict == "better")
+    check("fewer stuttered frames is better",
+          rows["Stuttered frames"].delta_text == "-80 frames"
+          and rows["Stuttered frames"].verdict == "better")
     check("GPU temp down is better",
           rows["Avg GPU temp"].delta_text == "-4 °C"
           and rows["Avg GPU temp"].verdict == "better")
@@ -111,13 +129,21 @@ def main():
 
     # -- missing metrics are never zero ----------------------------------
     no_fps = summary(avg_fps=None, low_1pct_fps=None,
-                     avg_frame_time_ms=None, frames_total=0)
+                     low_01pct_fps=None, avg_frame_time_ms=None,
+                     frame_time_p99_ms=None, stutter_rate=None,
+                     frames_total=0)
     rows = by_label(compare_sessions(summary(), no_fps))
     check("FPS missing in B is 'only in A', never zero",
           rows["Average FPS"].a_text == "72 FPS"
           and rows["Average FPS"].b_text == "—"
           and rows["Average FPS"].delta_text == "only in A"
           and rows["Average FPS"].verdict == "missing")
+    check("0.1% low missing in B is 'only in A'",
+          rows["0.1% Low FPS"].delta_text == "only in A"
+          and rows["0.1% Low FPS"].verdict == "missing")
+    check("stutter missing in B is 'only in A', never zero",
+          rows["Stuttered frames"].delta_text == "only in A"
+          and rows["Stuttered frames"].verdict == "missing")
     rows = by_label(compare_sessions(no_fps, summary()))
     check("FPS missing in A is 'only in B'",
           rows["Average FPS"].delta_text == "only in B"
@@ -141,10 +167,16 @@ def main():
           "game.exe" in text and "10m 00s" in text)
     check("share text has the FPS line",
           "Average FPS: 72 FPS" in text)
+    check("share text has the 0.1% low line",
+          "0.1% Low: 38 FPS" in text)
+    check("share text has the frame-time percentiles",
+          "p95 20.0 ms" in text and "p99 25.0 ms" in text)
+    check("share text has the stutter line",
+          "Stutter: 120 frames (0.3% of frames)" in text)
     check("share text has the temps line",
           "Avg GPU temp: 64 °C (peak 74 °C)" in text)
     check("share text has the alert count",
-          "Temperature alerts: 2 during this session." in text)
+          "Alerts: 2 during this session." in text)
     check("share text includes the recommendation",
           "GPU running hot" in text)
     check("share text has no advice when clean",

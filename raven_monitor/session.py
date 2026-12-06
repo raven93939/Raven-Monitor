@@ -110,7 +110,14 @@ class SessionSummary:
     # FPS (Windows only, from the FpsTracker at session end).
     avg_fps: float | None = None
     low_1pct_fps: float | None = None
+    low_01pct_fps: float | None = None
     avg_frame_time_ms: float | None = None
+    frame_time_median_ms: float | None = None
+    frame_time_p95_ms: float | None = None
+    frame_time_p99_ms: float | None = None
+    # Stutter: frames slower than twice the median frame time.
+    stutter_count: int = 0
+    stutter_rate: float | None = None
     frames_total: int = 0
 
     # Hardware: session means and peaks (valid samples only).
@@ -169,7 +176,13 @@ class SessionSummary:
             "sample_count": self.sample_count,
             "avg_fps": self.avg_fps,
             "low_1pct_fps": self.low_1pct_fps,
+            "low_01pct_fps": self.low_01pct_fps,
             "avg_frame_time_ms": self.avg_frame_time_ms,
+            "frame_time_median_ms": self.frame_time_median_ms,
+            "frame_time_p95_ms": self.frame_time_p95_ms,
+            "frame_time_p99_ms": self.frame_time_p99_ms,
+            "stutter_count": self.stutter_count,
+            "stutter_rate": self.stutter_rate,
             "frames_total": self.frames_total,
             "avg_gpu_temp_c": self.avg_gpu_temp_c,
             "peak_gpu_temp_c": self.peak_gpu_temp_c,
@@ -300,8 +313,20 @@ class SessionRecorder:
         if fps_stats is not None:
             summary.avg_fps = getattr(fps_stats, "average_fps", None)
             summary.low_1pct_fps = getattr(fps_stats, "low_1pct_fps", None)
+            summary.low_01pct_fps = getattr(
+                fps_stats, "low_01pct_fps", None)
             summary.avg_frame_time_ms = getattr(
                 fps_stats, "frame_time_avg_ms", None)
+            summary.frame_time_median_ms = getattr(
+                fps_stats, "frame_time_median_ms", None)
+            summary.frame_time_p95_ms = getattr(
+                fps_stats, "frame_time_p95_ms", None)
+            summary.frame_time_p99_ms = getattr(
+                fps_stats, "frame_time_p99_ms", None)
+            summary.stutter_count = int(
+                getattr(fps_stats, "stutter_count", 0) or 0)
+            summary.stutter_rate = getattr(
+                fps_stats, "stutter_rate", None)
             summary.frames_total = int(
                 getattr(fps_stats, "frames_total", 0) or 0)
         self._summary = summary

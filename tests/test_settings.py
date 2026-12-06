@@ -19,12 +19,20 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from raven_monitor.alerts import (
+    AlertRule,
+    Condition,
+    default_alert_rules,
+)
 from raven_monitor.settings import (
+    chart_window_seconds,
     default_settings,
+    load_alert_rules,
     load_config,
     load_settings,
     load_visibility,
     normalise_settings,
+    save_alert_rules,
     save_config,
     save_settings,
     save_visibility,
@@ -50,8 +58,8 @@ def main():
     # -- defaults ------------------------------------------------------
     defaults = default_settings()
     check("alerts on by default", defaults["alerts_enabled"] is True)
-    check("GPU alert default is 85C", defaults["alert_gpu_temp_c"] == 85)
-    check("CPU alert default is 90C", defaults["alert_cpu_temp_c"] == 90)
+    check("chart window defaults to 1 minute",
+          defaults["chart_window"] == "1 minute")
     check("tray off by default", defaults["tray_enabled"] is False)
     check("game prompt on by default",
           defaults["game_prompt_enabled"] is True)
@@ -105,17 +113,18 @@ def main():
                   {"settings": {"nope": True}}) == defaults)
         dirty = normalise_settings({"settings": {
             "alerts_enabled": "yes",  # wrong type: default kept
-            "alert_gpu_temp_c": 200,  # clamped to max
-            "alert_cpu_temp_c": 5,    # clamped to min
+            "chart_window": "a week",  # not listed: default kept
             "tray_enabled": True,
         }})
         check("string bool ignored, default kept",
               dirty["alerts_enabled"] is True)
-        check("GPU threshold clamped to 110",
-              dirty["alert_gpu_temp_c"] == 110)
-        check("CPU threshold clamped to 40",
-              dirty["alert_cpu_temp_c"] == 40)
+        check("unlisted chart window falls back to the default",
+              dirty["chart_window"] == "1 minute")
         check("valid bool stored", dirty["tray_enabled"] is True)
+        check("a listed chart window is kept",
+              normalise_settings(
+                  {"settings": {"chart_window": "30 minutes"}}
+              )["chart_window"] == "30 minutes")
         check("non-dict settings fall back to defaults",
               normalise_settings({"settings": "nope"}) == defaults)
         check("non-dict input falls back to defaults",
@@ -126,7 +135,7 @@ def main():
         visibility["cpu"] = False
         settings = default_settings()
         settings["tray_enabled"] = True
-        settings["alert_gpu_temp_c"] = 80
+        settings["chart_window"] = "30 minutes"
         check("save_config succeeds",
               save_config(visibility, settings, path) is True)
         config = load_config(path)
@@ -134,8 +143,8 @@ def main():
               config["visible"]["cpu"] is False)
         check("round-trip: tray setting kept",
               config["settings"]["tray_enabled"] is True)
-        check("round-trip: threshold kept",
-              config["settings"]["alert_gpu_temp_c"] == 80)
+        check("round-trip: chart window kept",
+              config["settings"]["chart_window"] == "30 minutes")
 
         # -- save_visibility must not wipe settings --------------------
         visibility["ram"] = False
@@ -144,23 +153,154 @@ def main():
         config = load_config(path)
         check("save_visibility keeps the tray setting",
               config["settings"]["tray_enabled"] is True)
-        check("save_visibility keeps the threshold",
-              config["settings"]["alert_gpu_temp_c"] == 80)
+        check("save_visibility keeps the chart window",
+              config["settings"]["chart_window"] == "30 minutes")
         check("save_visibility stores the new visibility",
               config["visible"]["ram"] is False)
 
-        # -- save_settings must not wipe visibility --------------------
-        settings["advisor_enabled"] = False
-        check("save_settings succeeds",
-              save_settings(settings, path) is True)
+        # -- overlay settings: defaults and choice validation ------------
+        defaults = default_settings()
+        check("overlay is on by default",
+              defaults["overlay_enabled"] is True)
+        check("overlay shortcut is on by default",
+              defaults["overlay_hotkey_enabled"] is True)
+        check("default overlay shortcut is Ctrl+Alt+O",
+              defaults["overlay_hotkey"] == "Ctrl+Alt+O")
+        check("a listed shortcut is kept",
+              normalise_settings(
+                  {"settings": {"overlay_hotkey": "Ctrl+Alt+R"}}
+              )["overlay_hotkey"] == "Ctrl+Alt+R")
+        check("a shortcut that is not listed falls back to the default",
+              normalise_settings(
+                  {"settings": {"overlay_hotkey": "Ctrl+Shift+O"}}
+              )["overlay_hotkey"] == "Ctrl+Alt+O")
+        check("a non-string shortcut falls back to the default",
+              normalise_settings(
+                  {"settings": {"overlay_hotkey": 42}}
+              )["overlay_hotkey"] == "Ctrl+Alt+O")
+        check("old configs without overlay settings get the defaults",
+              normalise_settings({"settings": {}})["overlay_enabled"]
+              is True
+              and normalise_settings(
+                  {"settings": {}})["overlay_hotkey"] == "Ctrl+Alt+O")
+
+        # -- overlay layout section: round-trip and preservation --------
+        overlay = {"geometry": "400x300+50+50",
+                   "boxes": [{"metric": "gpu_temp", "x": 0, "y": 0}]}
+        check("save_config with an overlay layout succeeds",
+              save_config(visibility, settings, path, overlay=overlay)
+              is True)
         config = load_config(path)
-        check("save_settings keeps visibility",
-              config["visible"]["ram"] is False
-              and config["visible"]["cpu"] is False)
-        check("save_settings stores the advisor switch",
-              config["settings"]["advisor_enabled"] is False)
-        check("save_settings keeps other settings",
+        check("round-trip: overlay layout kept",
+              config["overlay"] == overlay)
+        check("round-trip: settings still kept",
               config["settings"]["tray_enabled"] is True)
+        # Saving visibility or settings must not wipe the layout.
+        check("save_visibility keeps the overlay layout",
+              save_visibility(visibility, path) is True
+              and load_config(path)["overlay"] == overlay)
+        check("save_settings keeps the overlay layout",
+              save_settings(settings, path) is True
+              and load_config(path)["overlay"] == overlay)
+        # An old config with no overlay section loads fine.
+        write(path, json.dumps({"visible": {"cpu": True}}))
+        config = load_config(path)
+        check("old config without an overlay section loads",
+              config["overlay"] is None)
+        check("old config still gets overlay setting defaults",
+              config["settings"]["overlay_enabled"] is True)
+
+        # -- alert rules: defaults, migration, round-trip --------------
+        # A config with no rules gets the two built-in rules, with
+        # the old temperature-alert thresholds (85 / 90 °C).
+        write(path, json.dumps({"visible": {"cpu": True}}))
+        rules = load_alert_rules(path)
+        check("missing rules fall back to the two built-ins",
+              len(rules) == 2
+              and rules[0].id == "gpu_hot"
+              and rules[1].id == "cpu_hot")
+        check("built-in GPU rule is 85C",
+              rules[0].conditions[0].threshold == 85.0)
+        check("built-in CPU rule is 90C",
+              rules[1].conditions[0].threshold == 90.0)
+        check("built-in rules latch",
+              all(rule.latching for rule in rules))
+        # An old config that still has the threshold numbers
+        # carries them into the built-in rules — updating never
+        # silently changes a user's alert levels.
+        write(path, json.dumps({"settings": {
+            "alert_gpu_temp_c": 80, "alert_cpu_temp_c": 95}}))
+        rules = load_alert_rules(path)
+        check("old thresholds migrate into the built-in rules",
+              rules[0].conditions[0].threshold == 80.0
+              and rules[1].conditions[0].threshold == 95.0)
+        # A hand-edited threshold outside the old range is clamped.
+        write(path, json.dumps({"settings": {
+            "alert_gpu_temp_c": 200, "alert_cpu_temp_c": 5}}))
+        rules = load_alert_rules(path)
+        check("migrated thresholds are clamped to 40–110C",
+              rules[0].conditions[0].threshold == 110.0
+              and rules[1].conditions[0].threshold == 40.0)
+        # A multi-condition rule round-trips through save/load,
+        # including latching and the tray action.
+        custom = AlertRule(
+            id="rule-test1", name="Hot and busy", combine="all",
+            conditions=[Condition("gpu_temp", "above", 80.0),
+                        Condition("gpu_util", "above", 90.0)],
+            sustain_seconds=15.0, latching=False,
+            enabled=True, tray_action=True)
+        check("save_alert_rules succeeds",
+              save_alert_rules([custom] + default_alert_rules(), path)
+              is True)
+        rules = load_alert_rules(path)
+        check("round-trip: three rules kept",
+              len(rules) == 3)
+        check("round-trip: custom rule kept its conditions",
+              rules[0].name == "Hot and busy"
+              and len(rules[0].conditions) == 2
+              and rules[0].conditions[1].sensor == "gpu_util")
+        check("round-trip: non-latching and tray kept",
+              rules[0].latching is False
+              and rules[0].tray_action is True)
+        check("round-trip: sustain kept",
+              rules[0].sustain_seconds == 15.0)
+        # Saving visibility or settings must not wipe the rules.
+        check("save_visibility keeps the rules",
+              save_visibility(visibility, path) is True
+              and len(load_alert_rules(path)) == 3)
+        check("save_settings keeps the rules",
+              save_settings(settings, path) is True
+              and len(load_alert_rules(path)) == 3)
+        # A deliberately empty rule list stays empty — it is not
+        # resurrected as the defaults on the next load.
+        check("save_alert_rules([]) succeeds",
+              save_alert_rules([], path) is True)
+        check("an empty rule list loads as empty",
+              load_alert_rules(path) == [])
+        # Broken rule entries are dropped, not kept as rules that
+        # can never fire (or fire on nothing).
+        write(path, json.dumps({"alert_rules": [
+            {"name": "Broken", "conditions": []},
+            {"name": "Bad sensor", "conditions": [
+                {"sensor": "nope", "direction": "above",
+                 "threshold": 50}]},
+            {"name": "Good", "conditions": [
+                {"sensor": "ram", "direction": "above",
+                 "threshold": 90}]},
+        ]}))
+        rules = load_alert_rules(path)
+        check("broken rule entries are dropped",
+              len(rules) == 1 and rules[0].name == "Good")
+
+        # -- chart window labels ----------------------------------------
+        check("chart window '1 minute' is 60s",
+              chart_window_seconds("1 minute") == 60)
+        check("chart window '5 minutes' is 300s",
+              chart_window_seconds("5 minutes") == 300)
+        check("chart window '30 minutes' is 1800s",
+              chart_window_seconds("30 minutes") == 1800)
+        check("unknown chart window falls back to 60s",
+              chart_window_seconds("a week") == 60)
 
     print(f"\n{PASSED} checks passed, 0 failed.")
 

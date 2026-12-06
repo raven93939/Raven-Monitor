@@ -132,3 +132,19 @@ class TrayController:
             self._icon.notify(message, title)
         except Exception:
             pass
+
+    def notify(self, title: str, message: str) -> None:
+        """A balloon notification for a fired alert rule.
+
+        Only when the tray icon is actually running — minimised
+        to tray is the only time the user is not looking at the
+        app, so a balloon when the window is open would just be
+        noise on top of the banner. Safe no-op without pystray
+        or without the icon up.
+        """
+        if self._icon is None:
+            return
+        try:
+            self._icon.notify(message, title)
+        except Exception:
+            pass

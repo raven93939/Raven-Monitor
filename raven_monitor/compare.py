@@ -52,6 +52,10 @@ def _fmt_percent(value: float | None) -> str:
     return f"{value:.0f}%" if value is not None else "—"
 
 
+def _fmt_frames(value: float | None) -> str:
+    return f"{value:.0f}" if value is not None else "—"
+
+
 def _delta_number(a: float | None, b: float | None, unit: str,
                   decimals: int = 0, higher_is_better: bool | None = True,
                   ) -> tuple[str, str]:
@@ -87,8 +91,15 @@ _METRICS: list[tuple] = [
      lambda s: s.avg_fps, _fmt_fps, "FPS", 0, True),
     ("1% Low FPS",
      lambda s: s.low_1pct_fps, _fmt_fps, "FPS", 0, True),
+    ("0.1% Low FPS",
+     lambda s: s.low_01pct_fps, _fmt_fps, "FPS", 0, True),
     ("Avg frame time",
      lambda s: s.avg_frame_time_ms, _fmt_ms, "ms", 1, False),
+    ("Frame time p99",
+     lambda s: s.frame_time_p99_ms, _fmt_ms, "ms", 1, False),
+    ("Stuttered frames",
+     lambda s: s.stutter_count if s.frames_total else None,
+     _fmt_frames, "frames", 0, False),
     ("Avg GPU temp",
      lambda s: s.avg_gpu_temp_c, _fmt_temp, "°C", 0, False),
     ("Peak GPU temp",

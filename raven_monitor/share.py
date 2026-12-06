@@ -64,8 +64,17 @@ def share_text(summary: SessionSummary, recommendations=None,
         lines += [
             f"Average FPS: {_fmt_fps(summary.avg_fps)}  |  "
             f"1% Low: {_fmt_fps(summary.low_1pct_fps)}  |  "
-            f"Frame time: {_fmt_ms(summary.avg_frame_time_ms)}",
+            f"0.1% Low: {_fmt_fps(summary.low_01pct_fps)}",
+            f"Frame time: {_fmt_ms(summary.avg_frame_time_ms)} "
+            f"(median {_fmt_ms(summary.frame_time_median_ms)}, "
+            f"p95 {_fmt_ms(summary.frame_time_p95_ms)}, "
+            f"p99 {_fmt_ms(summary.frame_time_p99_ms)})",
         ]
+        if summary.stutter_rate is not None:
+            lines.append(
+                f"Stutter: {summary.stutter_count} frames "
+                f"({summary.stutter_rate * 100:.1f}% of frames) "
+                f"took more than twice the median frame time.")
     lines += [
         f"Avg GPU temp: {_fmt_temp(summary.avg_gpu_temp_c)} "
         f"(peak {_fmt_temp(summary.peak_gpu_temp_c)})  |  "
@@ -77,7 +86,7 @@ def share_text(summary: SessionSummary, recommendations=None,
     ]
     if alert_count:
         lines.append(
-            f"Temperature alerts: {alert_count} during this session.")
+            f"Alerts: {alert_count} during this session.")
     if recommendations:
         lines += ["", "What stood out:"]
         for rec in recommendations:

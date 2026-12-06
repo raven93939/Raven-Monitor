@@ -43,6 +43,19 @@ Metric definitions used here (also documented in README.md):
   percentile is not meaningful. (Taking the 99th percentile of
   frame times instead would miss a slow tail when exactly 1% of
   frames are slow, so the FPS percentile is used.)
+- 0.1% Low FPS: the same idea for the worst 0.1% of frames.
+  Needs at least 1,000 frames — 0.1% of 1,000 is one frame, so
+  with fewer frames there is not even one frame in the tail to
+  measure. Shows N/A until then.
+- Frame-time percentiles: the median, 95th and 99th percentile
+  frame times (ms) over the session. The median is the typical
+  frame; p95/p99 show how bad the slow tail gets.
+- Stutter: a frame counts as a stutter when its frame time is
+  more than twice the session median frame time (the
+  CapFrameX-style rule — a single hitch that takes twice as
+  long as a typical frame is felt as a hitch). ``stutter_count``
+  is how many frames stuttered, ``stutter_rate`` is their share
+  of all frames in the window.
 - Frame time (ms): the most recent frame's MsBetweenPresents, and
   the session mean is available as ``frame_time_avg_ms``.
 
@@ -97,6 +110,15 @@ _MAX_FRAME_TIME_MS = 1000.0
 # 1% Low needs at least this many frames in the session, otherwise
 # the 99th percentile is not meaningful.
 _MIN_FRAMES_FOR_1PCT_LOW = 100
+
+# 0.1% Low needs at least this many frames: 0.1% of 1,000 frames
+# is one frame, so with fewer frames there is not even one frame
+# in the tail to measure — the value would be a guess.
+_MIN_FRAMES_FOR_01PCT_LOW = 1000
+
+# A frame counts as a stutter when it takes more than this many
+# times the session median frame time (CapFrameX-style rule).
+STUTTER_MEDIAN_MULTIPLE = 2.0
 
 # How many frame times to keep for the session percentile. 10,000
 # frames is ~3 minutes at 60 FPS; older frames are dropped from the
@@ -196,8 +218,14 @@ class FpsStats:
     current_fps: float | None = None
     average_fps: float | None = None
     low_1pct_fps: float | None = None
+    low_01pct_fps: float | None = None
     frame_time_ms: float | None = None
     frame_time_avg_ms: float | None = None
+    frame_time_median_ms: float | None = None
+    frame_time_p95_ms: float | None = None
+    frame_time_p99_ms: float | None = None
+    stutter_count: int = 0
+    stutter_rate: float | None = None
     frames_total: int = 0
     session_seconds: float = 0.0
 
@@ -270,7 +298,13 @@ class FrameStats:
             session_seconds = last - first
 
         low_1pct: float | None = None
+        low_01pct: float | None = None
         frame_avg: float | None = None
+        frame_median: float | None = None
+        frame_p95: float | None = None
+        frame_p99: float | None = None
+        stutter_count = 0
+        stutter_rate: float | None = None
         if session:
             frame_avg = sum(session) / len(session)
             # Average FPS = 1000 / mean frame time (the standard
@@ -282,16 +316,38 @@ class FrameStats:
             # 1% Low = 1st percentile of per-frame FPS. Each frame
             # contributes 1000 / its frame time; the slowest 1% of
             # frames sit at the bottom of that distribution.
+            sorted_times = sorted(session)
+            frame_median = percentile(sorted_times, 50.0)
+            frame_p95 = percentile(sorted_times, 95.0)
+            frame_p99 = percentile(sorted_times, 99.0)
+            # Stutter: frames taking more than twice the median
+            # frame time. Strictly greater — a frame at exactly
+            # twice the median is slow, but not a hitch.
+            if frame_median is not None and frame_median > 0:
+                limit = STUTTER_MEDIAN_MULTIPLE * frame_median
+                stutter_count = sum(
+                    1 for ms in session if ms > limit)
+                stutter_rate = stutter_count / len(session)
             if len(session) >= _MIN_FRAMES_FOR_1PCT_LOW:
                 per_frame_fps = sorted(1000.0 / ms for ms in session)
                 low_1pct = percentile(per_frame_fps, 1.0)
+                # 0.1% Low needs a thousand frames before the tail
+                # it measures even exists (see the constant above).
+                if len(session) >= _MIN_FRAMES_FOR_01PCT_LOW:
+                    low_01pct = percentile(per_frame_fps, 0.1)
 
         return FpsStats(
             current_fps=current,
             average_fps=average,
             low_1pct_fps=low_1pct,
+            low_01pct_fps=low_01pct,
             frame_time_ms=last_frame,
             frame_time_avg_ms=frame_avg,
+            frame_time_median_ms=frame_median,
+            frame_time_p95_ms=frame_p95,
+            frame_time_p99_ms=frame_p99,
+            stutter_count=stutter_count,
+            stutter_rate=stutter_rate,
             frames_total=total,
             session_seconds=session_seconds,
         )
