@@ -17,8 +17,18 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 
 from .paths import project_root
+
+# FPS tracking is Windows-only (PresentMon, see fps.py). On Linux
+# the FPS cards, FPS chart and FPS tracking row are removed from
+# the app entirely, so their toggles are removed here too — the
+# lists below are the single source of truth for what Customise
+# view can show, and app.py builds its cards/charts from them.
+FPS_SUPPORTED = platform.system() == "Windows"
+FPS_CARD_KEYS = ("fps_now", "fps_avg", "fps_low", "fps_frame")
+FPS_CHART_KEYS = ("fps_current",)
 
 # ---------------------------------------------------------------------------
 # Toggleable items: (key, human-readable label)
@@ -55,6 +65,12 @@ CHART_ITEMS: list[tuple[str, str]] = [
     ("ram_percent", "RAM usage"),
     ("fps_current", "FPS"),
 ]
+
+# On Linux, drop the FPS items so they never appear in Customise
+# view, in saved config, or in visible_cards() / visible_charts().
+if not FPS_SUPPORTED:
+    CARD_ITEMS = [item for item in CARD_ITEMS if item[0] not in FPS_CARD_KEYS]
+    CHART_ITEMS = [item for item in CHART_ITEMS if item[0] not in FPS_CHART_KEYS]
 
 ALL_KEYS: list[str] = (
     ["overview"]

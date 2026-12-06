@@ -14,6 +14,8 @@ build/
 # (never committed); and the packaged release staging folder / zip
 tools/
 release/
+release-linux/
 *.zip
+*.tar.gz
 .DS_Store
 Thumbs.db

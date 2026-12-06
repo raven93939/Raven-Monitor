@@ -1119,6 +1119,18 @@ CSV_HEADER = [
     "net_up_bps",
 ]
 
+# FPS columns are PresentMon-dependent, so the Linux build — which
+# has no FPS tracking at all — omits them from its CSV logs rather
+# than writing a column of empty values. Windows logs are unchanged.
+FPS_CSV_COLUMNS = ("fps_current", "fps_avg", "fps_1pct_low", "frame_time_ms")
+
+
+def csv_header() -> list[str]:
+    """CSV header for this platform: no FPS columns on Linux."""
+    if platform.system() == "Windows":
+        return list(CSV_HEADER)
+    return [column for column in CSV_HEADER if column not in FPS_CSV_COLUMNS]
+
 
 def open_log_file(logs_dir: str) -> tuple[object, str]:
     """Create a timestamped CSV log file and return (file, path)."""
@@ -1127,37 +1139,40 @@ def open_log_file(logs_dir: str) -> tuple[object, str]:
     path = os.path.join(logs_dir, f"raven_monitor_{stamp}.csv")
     fh = open(path, "w", newline="", encoding="utf-8")
     writer = csv.writer(fh)
-    writer.writerow(CSV_HEADER)
+    writer.writerow(csv_header())
     fh.flush()
     return fh, path
 
 
 def write_log_row(fh, sample: Sample) -> None:
-    """Append one sample to an open CSV log file."""
+    """Append one sample to an open CSV log file.
+
+    Values are written in csv_header() order, so on Linux the row
+    simply has no FPS columns — the header and rows always agree.
+    """
+    values = {
+        "timestamp": datetime.fromtimestamp(sample.timestamp).isoformat(timespec="seconds"),
+        "cpu_percent": sample.cpu_percent,
+        "cpu_temp_c": sample.cpu_temp_c,
+        "cpu_freq_mhz": sample.cpu_freq_mhz,
+        "ram_percent": sample.ram_percent,
+        "ram_used_gb": round(sample.ram_used_gb, 2) if sample.ram_used_gb is not None else None,
+        "gpu_temp_c": sample.gpu_temp_c,
+        "gpu_util_percent": sample.gpu_util_percent,
+        "gpu_mem_used_mb": sample.gpu_mem_used_mb,
+        "gpu_mem_total_mb": sample.gpu_mem_total_mb,
+        "gpu_clock_mhz": sample.gpu_clock_mhz,
+        "gpu_power_w": sample.gpu_power_w,
+        "gpu_fan_percent": sample.gpu_fan_percent,
+        "fps_current": sample.fps_current,
+        "fps_avg": sample.fps_avg,
+        "fps_1pct_low": sample.fps_1pct_low,
+        "frame_time_ms": sample.frame_time_ms,
+        "disk_read_bps": round(sample.disk_read_bps, 1),
+        "disk_write_bps": round(sample.disk_write_bps, 1),
+        "net_down_bps": round(sample.net_down_bps, 1),
+        "net_up_bps": round(sample.net_up_bps, 1),
+    }
     writer = csv.writer(fh)
-    writer.writerow(
-        [
-            datetime.fromtimestamp(sample.timestamp).isoformat(timespec="seconds"),
-            sample.cpu_percent,
-            sample.cpu_temp_c,
-            sample.cpu_freq_mhz,
-            sample.ram_percent,
-            round(sample.ram_used_gb, 2) if sample.ram_used_gb is not None else None,
-            sample.gpu_temp_c,
-            sample.gpu_util_percent,
-            sample.gpu_mem_used_mb,
-            sample.gpu_mem_total_mb,
-            sample.gpu_clock_mhz,
-            sample.gpu_power_w,
-            sample.gpu_fan_percent,
-            sample.fps_current,
-            sample.fps_avg,
-            sample.fps_1pct_low,
-            sample.frame_time_ms,
-            round(sample.disk_read_bps, 1),
-            round(sample.disk_write_bps, 1),
-            round(sample.net_down_bps, 1),
-            round(sample.net_up_bps, 1),
-        ]
-    )
+    writer.writerow([values[column] for column in csv_header()])
     fh.flush()

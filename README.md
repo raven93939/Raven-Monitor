@@ -2,11 +2,11 @@
   <a href="https://github.com/raven93939/Raven-Monitor/releases"><img src="https://img.shields.io/github/v/release/raven93939/Raven-Monitor" alt="Latest release"></a>
   <a href="https://github.com/raven93939/Raven-Monitor/actions"><img src="https://github.com/raven93939/Raven-Monitor/actions/workflows/build-windows.yml/badge.svg" alt="Build status"></a>
   <img src="https://img.shields.io/github/license/raven93939/Raven-Monitor" alt="Licence: MIT">
-  <img src="https://img.shields.io/badge/platform-Windows-0078D6" alt="Platform: Windows">
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-0078D6" alt="Platform: Windows and Linux">
   <img src="https://img.shields.io/badge/python-3.10%2B-blue" alt="Python 3.10+">
 </p>
 
-A HWiNFO-style real-time PC hardware monitor for Windows — live stats,
+A HWiNFO-style real-time PC hardware monitor for Windows and Linux — live stats,
 specs and graphs in one dark-themed desktop window, with a refreshed
 modern look: softer layered panels, a blue-to-sky gradient accent,
 and gradient-style fills under the charts.
@@ -50,6 +50,34 @@ tracking needs PresentMon installed separately — put
   includes PresentMon 2.6.1 (MIT licence, Copyright (C) 2017-2024
   Intel Corporation — see [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)).
 
+## Download (Linux)
+
+**A separate download from the Windows exe — and it is not a
+`.exe`. Linux uses a tar.gz with a Linux binary:**
+
+1. Go to the [Releases page](https://github.com/raven93939/Raven-Monitor/releases)
+   and download `RavenMonitor-v1.0.2-linux.tar.gz` (or the latest
+   `RavenMonitor-v*-linux.tar.gz`) from the latest release.
+2. Extract it anywhere, then run `./RavenMonitor` from a terminal
+   (or double-click it in your file manager, if your desktop
+   supports that). No install, no Python, no PresentMon needed.
+
+```bash
+tar -xzf RavenMonitor-v1.0.2-linux.tar.gz
+./RavenMonitor
+```
+
+Your view choices are saved to `config.json` next to the binary,
+and CSV logs go to a `logs/` folder next to it — same as Windows.
+
+**No FPS tracking on Linux:** PresentMon is Windows-only, so the
+Linux build has no FPS cards, no FPS chart and no FPS tracking
+row at all — they are removed, not shown as N/A, and there are
+no FPS toggles in Customise view. Everything else (CPU, GPU,
+RAM, disk, network, charts, CSV logging) works the same. CSV
+logs on Linux simply have no FPS columns. There is no MangoHud
+or other Linux FPS replacement in this version.
+
 ## Features
 
 - **System overview** — CPU model, cores / threads, RAM, GPU name and VRAM,
@@ -58,12 +86,13 @@ tracking needs PresentMon installed separately — put
   GPU usage, GPU temperature, GPU VRAM, GPU clock, GPU power, GPU fan
   speed, disk read / write and network down / up.
 - **Live graphs** — scrolling 60-second line charts for CPU usage,
-  CPU temperature, GPU usage, GPU temperature, RAM usage and FPS,
-  updating every second.
-- **FPS tracking** — Current, Average and 1% Low FPS plus frame time
+  CPU temperature, GPU usage, GPU temperature and RAM usage (plus
+  FPS on Windows), updating every second.
+- **FPS tracking (Windows only)** — Current, Average and 1% Low FPS plus frame time
   for any game, captured with PresentMon on Windows (see
   "FPS tracking" below). Shows **N/A** when PresentMon is not
-  installed or no game is being tracked.
+  installed or no game is being tracked. The Linux build has no
+  FPS features at all — see "Download (Linux)".
 - **Customise what you see** — show or hide any card, chart or the
   system overview, so the window only shows what you care about
   (see "Customise what you see" below).
@@ -74,8 +103,8 @@ tracking needs PresentMon installed separately — put
 
 ## Requirements
 
-- Windows 10 / 11 (works on Linux for CPU / RAM / disk, see below)
-- Python 3.10+
+- Windows 10 / 11, or Linux (64-bit, with a display and Tk — see below)
+- Python 3.10+ (only when running from source)
 - A supported GPU for GPU stats — NVIDIA, AMD, or Intel (otherwise
   GPU cards show **N/A**; see "GPU support" below)
 - No other hardware or accounts needed
@@ -112,6 +141,31 @@ no heavy installer.
 To run it again later, just repeat steps 2–4
 (`.venv\Scripts\activate`, then `python main.py`).
 
+## Install on Linux (run from source)
+
+Prefer the one-click Linux binary? See
+[Download (Linux)](#download-linux) above — the steps below are
+for running from Python source.
+
+```bash
+# 1. Clone the repo (or download it), then open a terminal in the folder
+cd Raven-Monitor
+
+# 2. Install Tk for tkinter (Debian / Ubuntu; other distros: python3-tk
+#    or tk from your package manager)
+sudo apt install python3-tk
+
+# 3. Create a virtual environment
+python3 -m venv .venv
+source .venv/bin/activate
+
+# 4. Install the dependencies
+pip install -r requirements.txt
+
+# 5. Run it
+python main.py
+```
+
 ## Customise what you see
 
 Raven Monitor shows everything by default, but you can hide
@@ -121,15 +175,16 @@ anything you do not need, to reduce clutter.
    a panel with a checkbox for the system overview, for every
    live card (CPU usage, CPU temp, CPU clock, RAM, GPU usage,
    GPU temp, GPU VRAM, GPU clock, GPU power, GPU fan, disk,
-   network, FPS now, Average FPS, 1% Low FPS, Frame time) and
-   for every chart (CPU usage, CPU temperature, GPU usage,
-   GPU temperature, RAM usage, FPS).
+   network — plus FPS now, Average FPS, 1% Low FPS and Frame time
+   on Windows only) and for every chart (CPU usage, CPU temperature,
+   GPU usage, GPU temperature, RAM usage — plus FPS on Windows only).
+   On Linux there are no FPS checkboxes at all.
 2. Untick anything you want to hide. It disappears immediately —
    hidden card rows collapse, and the chart grid reflows to the
    charts that are left, with no empty blank cells.
 3. Click **Show all** (or **Reset view**) to bring everything back.
 
-**Example — FPS and GPU temperature only:** in Customise view,
+**Example — FPS and GPU temperature only (Windows only):** in Customise view,
 untick everything except the **GPU temp** card, the **FPS now**
 card, and the **GPU temperature** and **FPS** charts. The window
 then shows just those two cards and those two charts until you
@@ -263,7 +318,9 @@ yourself:
 
 FPS tracking is Windows-only. On other systems, or without
 PresentMon installed, all FPS cards show **N/A** and the rest of
-the app works normally.
+the app works normally. On Linux the FPS cards, chart and tracking
+row are removed from the app entirely (see "Download (Linux)") —
+there is nothing to show N/A, and no FPS columns in the CSV log.
 
 ### Limitations
 
@@ -289,7 +346,7 @@ the app works normally.
 | GPU (Intel Arc, via `xpu-smi`) | Yes, if `xpu-smi` is installed, else LibreHardwareMonitor | Yes, if `xpu-smi` is installed |
 | GPU name / VRAM only (no tool) | Yes (`Win32_VideoController`) | No — needs a vendor tool |
 | CPU temperature | With LibreHardwareMonitor (see above) | Where the kernel exposes a sensor |
-| FPS tracking | Yes, with PresentMon (see above) | No — Windows + PresentMon only |
+| FPS tracking | Yes, with PresentMon (see above) | No — not included in the Linux build; no FPS cards, chart or tracking row |
 | Motherboard name | Yes (WMI) | Best effort from DMI |
 | GUI | Yes | Yes, with a display and Tk |
 
@@ -299,9 +356,11 @@ the app works normally.
 Raven-Monitor/
 ├── main.py                    # Entry point: python main.py
 ├── build.bat                  # Double-click on Windows to build dist\RavenMonitor.exe
-├── RavenMonitor.spec          # PyInstaller spec for the one-file exe
+├── RavenMonitor.spec          # PyInstaller spec for the one-file Windows exe
+├── RavenMonitor-linux.spec    # PyInstaller spec for the one-file Linux binary
 ├── .github/workflows/
-│   └── build-windows.yml      # Builds the exe on GitHub Actions and attaches it to a Release
+│   ├── build-windows.yml      # Builds the Windows exe + zip on GitHub Actions
+│   └── build-linux.yml        # Builds the Linux binary + tar.gz on GitHub Actions
 ├── config.json                # Your saved view choices (created on first change, git-ignored)
 ├── raven_monitor/
 │   ├── __init__.py
@@ -327,13 +386,16 @@ git tag v1.0.0
 git push origin v1.0.0
 ```
 
-Pushing a tag matching `v*.*.*` triggers the Windows build; a few
-minutes later a release called `v1.0.0` appears on the
+Pushing a tag matching `v*.*.*` triggers both the Windows build
+and the Linux build; a few minutes later a release called `v1.0.0`
+appears on the
 [Releases page](https://github.com/raven93939/Raven-Monitor/releases)
 with `RavenMonitor.exe` and the `RavenMonitor-v1.0.0-windows.zip`
-(bundled PresentMon) attached. You can also run the workflow
+(bundled PresentMon) attached, plus the separate Linux download
+`RavenMonitor-v1.0.0-linux.tar.gz` (a Linux binary, not a `.exe` —
+no FPS tracking on Linux). You can also run either workflow
 manually from the repo's **Actions** tab (Run workflow) — that
-uploads the exe and the zip as workflow artifacts without creating a release,
+uploads the files as workflow artifacts without creating a release,
 which is handy for testing the build.
 
 ## Troubleshooting
@@ -354,6 +416,7 @@ PresentMon. Check PresentMon is on PATH or in `tools/`, that you
 ran Raven Monitor as administrator (or are in "Performance Log
 Users"), and that the game process name is spelled correctly
 (including `.exe`). Some games / anti-cheat systems block capture.
+On Linux this does not apply: there are no FPS cards at all.
 
 **CPU temperature shows N/A** — see "CPU temperature on Windows" above.
 This is expected without LibreHardwareMonitor running.
@@ -375,6 +438,15 @@ environment is activated (`.venv\Scripts\activate`) before running
 
 ### v1.0.2 — Unreleased
 
+- Linux support: a separate Linux download
+  (`RavenMonitor-v1.0.2-linux.tar.gz`, built by a new
+  `build-linux.yml` workflow) containing a one-file Linux binary —
+  not a `.exe`. Extract and run `./RavenMonitor`; no install, no
+  Python, no PresentMon needed. FPS tracking is Windows-only, so
+  the Linux build has no FPS cards, no FPS chart, no FPS tracking
+  row and no FPS toggles, and its CSV logs have no FPS columns.
+  Everything else works the same on Linux. Windows behaviour is
+  unchanged.
 - Download: the release now includes a zip
   (`RavenMonitor-v1.0.2-windows.zip`) with PresentMon 2.6.1 bundled
   in `tools/` next to `RavenMonitor.exe`, so FPS tracking works out
@@ -403,7 +475,8 @@ environment is activated (`.venv\Scripts\activate`) before running
 - CPU temperature on Windows needs LibreHardwareMonitor running.
 - FPS tracking is Windows-only and needs PresentMon — included in
   the zip download, or installed separately for the standalone exe;
-  some games / anti-cheat systems block frame capture.
+  some games / anti-cheat systems block frame capture. The Linux
+  build has no FPS features at all (no MangoHud replacement).
 - No per-core temperatures, no per-process list, no alerts or tray icon
   yet — those are planned for a later version.
 - Fan speed and power come from the vendor GPU tool (or

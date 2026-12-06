@@ -8,6 +8,11 @@ fills under the charts. All sensor reading is done by
 the scrolling charts, and handles the controls (refresh rate,
 pause/resume, clear history, CSV logging, FPS target, and the
 "Customise view" visibility toggles in ``settings``).
+
+FPS tracking is Windows-only. On Linux the FPS cards, the FPS
+chart, the FPS tracking row and the FPS toggles are removed
+entirely (gated on ``fps.FPS_SUPPORTED``), instead of being shown
+as N/A. No MangoHud or other Linux FPS replacement is included.
 """
 
 from __future__ import annotations
@@ -26,7 +31,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from .collector import Collector, open_log_file, write_log_row
-from .fps import FpsTracker, auto_detect_target, presentmon_available
+from .fps import FPS_SUPPORTED, FpsTracker, auto_detect_target, presentmon_available
 from .settings import (
     CARD_ITEMS,
     CHART_ITEMS,
@@ -120,6 +125,13 @@ CHARTS = [
     ("fps_current", "FPS", "FPS", GREEN, 240),
 ]
 
+# On Linux there is no FPS tracking (no PresentMon), so the FPS
+# chart is dropped from the chart list entirely — history, the
+# chart grid and _redraw_charts all follow this list, so nothing
+# else needs a special case for it.
+if not FPS_SUPPORTED:
+    CHARTS = [chart for chart in CHARTS if chart[0] != "fps_current"]
+
 HISTORY_SECONDS = 60
 
 
@@ -191,8 +203,14 @@ class RavenMonitorApp:
         # nothing essential is ever clipped off-screen.
         self.root.minsize(900, 700)
 
-        self.collector = Collector(fps_tracker=FpsTracker())
+        # On Linux there is no FPS tracker at all (PresentMon is
+        # Windows-only), so the collector's FPS fields stay None and
+        # no FPS UI is built. On Windows behaviour is unchanged.
+        self.collector = Collector(
+            fps_tracker=FpsTracker() if FPS_SUPPORTED else None)
         self.fps_tracker = self.collector.fps_tracker
+        self._fps_btn: tk.Button | None = None
+        self._fps_entry: tk.Entry | None = None
         self.fps_target_var = tk.StringVar(value="")
         self._fps_status_var = tk.StringVar(
             value=self._fps_status_text())
@@ -570,17 +588,21 @@ class RavenMonitorApp:
 
     def _build_cards(self) -> None:
         # Row 1: CPU + RAM. Row 2: GPU. Row 3: disk / network.
-        # Row 4: FPS (N/A until FPS tracking is started).
-        for row_keys in [
+        # Row 4: FPS — Windows only. On Linux the FPS row is not
+        # built at all, so there are 12 cards, not 16.
+        rows = [
             [("CPU usage", "cpu"), ("CPU temp", "cpu_temp"),
              ("CPU clock", "cpu_clock"), ("RAM used", "ram")],
             [("GPU usage", "gpu"), ("GPU temp", "gpu_temp"),
              ("GPU VRAM", "gpu_vram"), ("GPU clock", "gpu_clock")],
             [("GPU power", "gpu_power"), ("GPU fan", "gpu_fan"),
              ("Disk read / write", "disk"), ("Network down / up", "net")],
-            [("FPS now", "fps_now"), ("Average FPS", "fps_avg"),
-             ("1% Low FPS", "fps_low"), ("Frame time", "fps_frame")],
-        ]:
+        ]
+        if FPS_SUPPORTED:
+            rows.append(
+                [("FPS now", "fps_now"), ("Average FPS", "fps_avg"),
+                 ("1% Low FPS", "fps_low"), ("Frame time", "fps_frame")])
+        for row_keys in rows:
             row = tk.Frame(self._scroll_inner, bg=BG)
             row.pack(fill="x", padx=12)
             keys = [key for _title, key in row_keys]
@@ -739,8 +761,11 @@ class RavenMonitorApp:
         self._status_label.pack(padx=10, pady=3)
 
         # -- FPS tracking row ------------------------------------------------
-        # PresentMon (Windows only) captures frames for the target
+        # Windows only: PresentMon captures frames for the target
         # process. Any process name can be typed — no game is assumed.
+        # On Linux this whole row is skipped — _fps_btn stays None.
+        if not FPS_SUPPORTED:
+            return
         fps_bar = tk.Frame(self._bottom_frame, bg=BG)
         fps_bar.pack(fill="x", padx=16, pady=(0, 12))
         tk.Label(fps_bar, text="Game / process:", bg=BG,
@@ -862,8 +887,10 @@ class RavenMonitorApp:
                 if self._log_fh:
                     write_log_row(self._log_fh, sample)
             # Keep the FPS button/status honest if PresentMon stopped
-            # on its own (e.g. the game exited).
-            if self.fps_tracker is not None and not self.fps_tracker.running:
+            # on its own (e.g. the game exited). On Linux there is
+            # no FPS button, so this is skipped entirely.
+            if (self._fps_btn is not None and self.fps_tracker is not None
+                    and not self.fps_tracker.running):
                 if self._fps_btn.cget("text") != "Start FPS tracking":
                     self._fps_btn.configure(text="Start FPS tracking")
                     self._fps_status_var.set(
@@ -893,10 +920,13 @@ class RavenMonitorApp:
             f"{s.gpu_fan_percent:.0f} %" if s.gpu_fan_percent is not None else "N/A")
         setv("disk").set(f"{fmt_rate(s.disk_read_bps)} / {fmt_rate(s.disk_write_bps)}")
         setv("net").set(f"{fmt_rate(s.net_down_bps)} / {fmt_rate(s.net_up_bps)}")
-        setv("fps_now").set(fmt_fps(s.fps_current))
-        setv("fps_avg").set(fmt_fps(s.fps_avg))
-        setv("fps_low").set(fmt_fps(s.fps_1pct_low))
-        setv("fps_frame").set(fmt_frame_ms(s.frame_time_ms))
+        # FPS cards exist on Windows only; on Linux these keys are
+        # absent from _card_vars, so the guard keeps this a no-op.
+        if "fps_now" in self._card_vars:
+            setv("fps_now").set(fmt_fps(s.fps_current))
+            setv("fps_avg").set(fmt_fps(s.fps_avg))
+            setv("fps_low").set(fmt_fps(s.fps_1pct_low))
+            setv("fps_frame").set(fmt_frame_ms(s.frame_time_ms))
         self._uptime_var.set(f"Uptime: {fmt_uptime(s.uptime_seconds)}")
 
     def _append_history(self, s) -> None:
@@ -908,8 +938,11 @@ class RavenMonitorApp:
             "gpu_util_percent": s.gpu_util_percent,
             "gpu_temp_c": s.gpu_temp_c,
             "ram_percent": s.ram_percent,
-            "fps_current": s.fps_current,
         }
+        # FPS history only exists on Windows (the fps_current chart
+        # is not in CHARTS / self.history on Linux).
+        if "fps_current" in self.history:
+            values["fps_current"] = s.fps_current
         for key, value in values.items():
             self.history[key].append(value)
         # Drop anything older than 60 seconds.

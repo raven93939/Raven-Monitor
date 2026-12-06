@@ -74,6 +74,20 @@ from dataclasses import dataclass, field
 
 from .paths import project_root
 
+# FPS tracking is Windows-only: it needs PresentMon, which traces
+# Windows ETW frame-presentation events and has no Linux build.
+# The Linux build of Raven Monitor omits every PresentMon-dependent
+# feature (FPS cards, FPS chart, FPS tracking row, FPS toggles)
+# instead of showing them as N/A — see app.py / settings.py.
+# This is the one platform gate for that; nothing else in this
+# module changes behaviour on Linux.
+FPS_SUPPORTED = platform.system() == "Windows"
+
+
+def fps_supported() -> bool:
+    """True on Windows, where FPS tracking via PresentMon can work."""
+    return FPS_SUPPORTED
+
 # Frame times outside this range cannot be real presents (a frame
 # faster than 0.1 ms would be >10,000 FPS; slower than 1000 ms
 # would be <1 FPS for a whole second) — treat them as bad rows.
