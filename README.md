@@ -349,6 +349,16 @@ everything. Just open **Customise view** and set it up again.
 environment is activated (`.venv\Scripts\activate`) before running
 `pip install -r requirements.txt`.
 
+## Changelog
+
+### v1.0.1 — Fixed
+
+- Layout: the main content now scrolls, the chart height is capped,
+  and the Refresh / Pause / FPS tracking rows are pinned to the
+  bottom, so nothing is clipped at the default 1180×980 window or
+  in smaller windows. Long system-overview lines now wrap instead
+  of running off the edge.
+
 ## Known limitations (v1)
 
 - AMD on Windows has no `amd-smi` in the standard driver, so live

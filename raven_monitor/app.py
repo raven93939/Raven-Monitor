@@ -64,7 +64,10 @@ RED = "#ff5c5c"
 PURPLE = "#b57edc"
 
 CARD_FONT = ("Segoe UI", 10)
-VALUE_FONT = ("Segoe UI", 16, "bold")
+# 15 pt, not 16: the longest values ("17.00 MB/s / 221.2 KB/s",
+# "7.52 / 7.7 GB (97 %)") were being clipped at the right edge of
+# their cards at 16 pt on the default window width.
+VALUE_FONT = ("Segoe UI", 15, "bold")
 TITLE_FONT = ("Segoe UI", 17, "bold")
 SUBTITLE_FONT = ("Segoe UI", 9)
 
@@ -183,7 +186,10 @@ class RavenMonitorApp:
         self.root.title("Raven Monitor")
         self.root.geometry("1180x980")
         self.root.configure(bg=BG)
-        self.root.minsize(900, 800)
+        # Small windows are usable too: the middle content scrolls
+        # and the controls / FPS rows are pinned to the bottom, so
+        # nothing essential is ever clipped off-screen.
+        self.root.minsize(900, 700)
 
         self.collector = Collector(fps_tracker=FpsTracker())
         self.fps_tracker = self.collector.fps_tracker
@@ -271,12 +277,76 @@ class RavenMonitorApp:
                                 lambda _e: self._draw_gradient_bar())
         self._draw_gradient_bar()
 
+        # Bottom bars are pinned: pack them (side="bottom") before
+        # the scrolling middle, so Refresh / Pause / FPS tracking
+        # are always reachable even in a small window.
+        self._bottom_frame = tk.Frame(self.root, bg=BG)
+        self._bottom_frame.pack(side="bottom", fill="x")
+        self._build_scroll_area()
+
         self._build_view_panel()
         self._build_overview()
         self._build_cards()
         self._build_charts()
         self._build_controls()
         self._apply_visibility(save=False)
+        self._update_scroll_region()
+
+    def _build_scroll_area(self) -> None:
+        """Scrollable middle area (view panel, overview, cards, charts).
+
+        A tk.Canvas holding one interior frame, with a vertical
+        scrollbar. The interior's <Configure> keeps the scrollregion
+        in step as sections are shown/hidden or charts are rebuilt,
+        and the canvas <Configure> keeps the interior as wide as
+        the window so nothing wraps sideways.
+        """
+        self._scroll_canvas = tk.Canvas(
+            self.root, bg=BG, highlightthickness=0, bd=0)
+        scrollbar = ttk.Scrollbar(
+            self.root, orient="vertical",
+            command=self._scroll_canvas.yview)
+        self._scroll_canvas.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        self._scroll_canvas.pack(side="left", fill="both", expand=True)
+        self._scroll_inner = tk.Frame(self._scroll_canvas, bg=BG)
+        self._scroll_window = self._scroll_canvas.create_window(
+            (0, 0), window=self._scroll_inner, anchor="nw")
+        self._scroll_inner.bind(
+            "<Configure>", self._on_scroll_inner_configure)
+        self._scroll_canvas.bind(
+            "<Configure>", self._on_scroll_canvas_configure)
+        # Mouse wheel: Windows/macOS (<MouseWheel>) and Linux
+        # (Button-4/5). Bound on the root so scrolling works over
+        # the cards and charts too, not just the scrollbar.
+        self.root.bind_all("<MouseWheel>", self._on_mousewheel)
+        self.root.bind_all("<Button-4>", self._on_mousewheel)
+        self.root.bind_all("<Button-5>", self._on_mousewheel)
+
+    def _on_scroll_inner_configure(self, _event: object) -> None:
+        self._update_scroll_region()
+
+    def _on_scroll_canvas_configure(self, event: object) -> None:
+        self._scroll_canvas.itemconfigure(
+            self._scroll_window, width=event.width)
+        self._update_scroll_region()
+
+    def _update_scroll_region(self) -> None:
+        if getattr(self, "_scroll_canvas", None) is None:
+            return
+        self._scroll_canvas.configure(
+            scrollregion=self._scroll_canvas.bbox("all"))
+
+    def _on_mousewheel(self, event: object) -> None:
+        if getattr(self, "_scroll_canvas", None) is None:
+            return
+        if getattr(event, "num", None) == 4:
+            delta = -1
+        elif getattr(event, "num", None) == 5:
+            delta = 1
+        else:
+            delta = -int(getattr(event, "delta", 0) / 120) or -1
+        self._scroll_canvas.yview_scroll(delta, "units")
 
     def _draw_gradient_bar(self) -> None:
         """Paint a horizontal ACCENT -> ACCENT_SKY gradient on the bar."""
@@ -300,7 +370,7 @@ class RavenMonitorApp:
     # and is saved to config.json.
 
     def _build_view_panel(self) -> None:
-        panel = tk.Frame(self.root, bg=PANEL,
+        panel = tk.Frame(self._scroll_inner, bg=PANEL,
                          highlightbackground=PANEL_BORDER,
                          highlightthickness=1, bd=0)
         panel.pack(fill="x", padx=16, pady=(2, 6))
@@ -425,7 +495,7 @@ class RavenMonitorApp:
 
     def _build_overview(self) -> None:
         info = self.collector.info
-        frame = tk.LabelFrame(self.root, text="System overview",
+        frame = tk.LabelFrame(self._scroll_inner, text="System overview",
                               bg=PANEL, fg=MUTED, bd=1,
                               relief="solid", highlightbackground=PANEL_BORDER,
                               padx=8, pady=6)
@@ -450,14 +520,18 @@ class RavenMonitorApp:
                 f"{d['device']} {d['total_gb']:.0f} GB ({d['percent']:.0f}% used)"
                 for d in info.disks) or "None detected"),
         ]
+        # The value column wraps instead of running off the right
+        # edge (long OS / disk strings used to be cut off).
+        frame.columnconfigure(1, weight=1)
         for i, (label, value) in enumerate(rows):
             tk.Label(frame, text=label, font=("Segoe UI", 9, "bold"),
-                     bg=PANEL, fg=MUTED, width=11, anchor="w").grid(
+                     bg=PANEL, fg=MUTED, width=12, anchor="w").grid(
                          row=i, column=0, sticky="w", padx=10, pady=1)
             var = tk.StringVar(value=value)
             self._overview_vars[label] = var
             tk.Label(frame, textvariable=var, font=CARD_FONT,
-                     bg=PANEL, fg=TEXT, anchor="w").grid(
+                     bg=PANEL, fg=TEXT, anchor="w", justify="left",
+                     wraplength=900).grid(
                          row=i, column=1, sticky="w", padx=4, pady=1)
 
     def _card(self, parent: tk.Frame, title: str, key: str) -> None:
@@ -507,7 +581,7 @@ class RavenMonitorApp:
             [("FPS now", "fps_now"), ("Average FPS", "fps_avg"),
              ("1% Low FPS", "fps_low"), ("Frame time", "fps_frame")],
         ]:
-            row = tk.Frame(self.root, bg=BG)
+            row = tk.Frame(self._scroll_inner, bg=BG)
             row.pack(fill="x", padx=12)
             keys = [key for _title, key in row_keys]
             self._card_rows.append((row, keys))
@@ -527,7 +601,7 @@ class RavenMonitorApp:
         # Shown only when every chart is hidden, so the chart area
         # never leaves an empty blank space.
         self._charts_placeholder = tk.Label(
-            self.root,
+            self._scroll_inner,
             text="All charts are hidden — open “Customise view” above "
                  "to show them again.",
             font=SUBTITLE_FONT, bg=BG, fg=MUTED)
@@ -568,23 +642,31 @@ class RavenMonitorApp:
             if self._charts_placeholder is not None:
                 self._charts_placeholder.pack(fill="x", padx=16, pady=12)
             self.canvas = None
+            self._update_scroll_region()
             return
         if self._charts_placeholder is not None:
             self._charts_placeholder.pack_forget()
 
-        # by_key maps key -> (title, unit, colour, ymax).
+        # Figure height is capped: the old 6.2" figure (620 px) plus
+        # header / overview / cards already exceeded a 980 px window,
+        # and the canvas was packed with expand=True, so it absorbed
+        # the extra space and pushed the controls and FPS row
+        # off-screen. Each row is now ~2.3" tall — still readable —
+        # and the canvas is packed fill="x" only, never expanding.
         by_key = {c[0]: c[1:] for c in CHARTS}
         n = len(visible)
         if n == 1:
-            nrows, ncols, figsize = 1, 1, (12, 3.0)
+            nrows, ncols, figsize = 1, 1, (12, 2.6)
         elif n <= 3:
-            nrows, ncols, figsize = 1, n, (12, 3.2)
+            nrows, ncols, figsize = 1, n, (12, 2.8)
         elif n == 4:
-            nrows, ncols, figsize = 2, 2, (12, 6.2)
+            nrows, ncols, figsize = 2, 2, (12, 5.0)
         else:
-            nrows, ncols, figsize = 2, 3, (12, 6.2)
+            nrows, ncols, figsize = 2, 3, (12, 5.4)
         self.fig, axes = plt.subplots(nrows, ncols, figsize=figsize)
-        self.fig.tight_layout(pad=2.0)
+        # Extra vertical padding between rows so the second row's
+        # titles never sit on the first row's "seconds ago" labels.
+        self.fig.tight_layout(pad=2.0, h_pad=2.5)
         if n == 1:
             axes_flat = [axes]
         else:
@@ -609,15 +691,20 @@ class RavenMonitorApp:
             self.lines[key] = line
             self.fills[key] = []
 
-        self.canvas = FigureCanvasTkAgg(self.fig, master=self.root)
+        self.canvas = FigureCanvasTkAgg(self.fig, master=self._scroll_inner)
         self._canvas_widget = self.canvas.get_tk_widget()
-        self._canvas_widget.pack(fill="both", expand=True, padx=16, pady=6)
+        # fill="x" only: never expand — expanding is what squeezed
+        # the controls and FPS row off the bottom of the window.
+        self._canvas_widget.pack(fill="x", padx=16, pady=6)
+        self._update_scroll_region()
         # Redraw any history already collected for these charts.
         self._redraw_charts()
 
     def _build_controls(self) -> None:
-        bar = tk.Frame(self.root, bg=BG)
-        bar.pack(fill="x", padx=16, pady=(0, 12))
+        # Pinned to the bottom of the window (see _build_ui): these
+        # bars are always visible, never scrolled away or clipped.
+        bar = tk.Frame(self._bottom_frame, bg=BG)
+        bar.pack(fill="x", padx=16, pady=(6, 0))
 
         tk.Label(bar, text="Refresh:", bg=BG, fg=MUTED).pack(side="left")
         menu = tk.OptionMenu(bar, self.interval_s, 1, 2, 5,
@@ -654,7 +741,7 @@ class RavenMonitorApp:
         # -- FPS tracking row ------------------------------------------------
         # PresentMon (Windows only) captures frames for the target
         # process. Any process name can be typed — no game is assumed.
-        fps_bar = tk.Frame(self.root, bg=BG)
+        fps_bar = tk.Frame(self._bottom_frame, bg=BG)
         fps_bar.pack(fill="x", padx=16, pady=(0, 12))
         tk.Label(fps_bar, text="Game / process:", bg=BG,
                  fg=MUTED).pack(side="left")
