@@ -10,5 +10,10 @@ config.json
 # PyInstaller build outputs (the spec file itself is tracked)
 dist/
 build/
+# PresentMon binary, downloaded at build time by GitHub Actions
+# (never committed); and the packaged release staging folder / zip
+tools/
+release/
+*.zip
 .DS_Store
 Thumbs.db

@@ -16,13 +16,23 @@ and gradient-style fills under the charts.
 **No Python needed — just download and double-click:**
 
 1. Go to the [Releases page](https://github.com/raven93939/Raven-Monitor/releases)
-   and download `RavenMonitor.exe` from the latest release.
-2. Double-click `RavenMonitor.exe`. That's it.
+   and download `RavenMonitor-v1.0.2-windows.zip` (or the latest
+   `RavenMonitor-v*-windows.zip`) from the latest release.
+2. Extract the zip anywhere, then double-click `RavenMonitor.exe`.
+   That's it — FPS tracking works out of the box, because the zip
+   includes PresentMon in `tools/PresentMon.exe` next to the exe.
 
 Windows 10 / 11, 64-bit only. The exe is a single file — it does not
 install anything and does not need Python. Your view choices are saved
 to `config.json` next to the exe, and CSV logs go to a `logs/` folder
-next to the exe.
+next to the exe. Keep the `tools/` folder next to `RavenMonitor.exe`
+if you want FPS tracking — that is where the bundled PresentMon lives.
+
+**Standalone exe:** the release also has `RavenMonitor.exe` on its
+own, for anyone who already has PresentMon. With that download, FPS
+tracking needs PresentMon installed separately — put
+`PresentMon.exe` on your PATH, or in a `tools/` folder next to
+`RavenMonitor.exe` (see "FPS tracking" below).
 
 > **First run — SmartScreen:** the exe is not code-signed (signing
 > certificates cost money), so Windows SmartScreen may warn that it
@@ -32,10 +42,13 @@ next to the exe.
 > from source instead (see "Install on Windows" below).
 
 **Still needed separately — not bundled with the exe:**
-- **FPS tracking** needs PresentMon — see "FPS tracking" below.
 - **CPU temperature on Windows** needs LibreHardwareMonitor running
   (see "CPU temperature on Windows" below). The `wmi` package the
   exe needs to talk to it *is* bundled, so no extra install there.
+- **FPS tracking with the standalone exe only** needs PresentMon —
+  see "FPS tracking" below. The recommended zip download already
+  includes PresentMon 2.6.1 (MIT licence, Copyright (C) 2017-2024
+  Intel Corporation — see [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)).
 
 ## Features
 
@@ -224,11 +237,18 @@ never displayed) and the first frame of a capture are skipped.
 
 ### Setting it up
 
+**If you downloaded the zip, you are done** — it already contains
+PresentMon 2.6.1 in `tools/PresentMon.exe` next to `RavenMonitor.exe`,
+so just run Raven Monitor as administrator (step 3 below) and start
+tracking. No separate PresentMon download is needed.
+
+If you use the standalone exe or run from source, install PresentMon
+yourself:
+
 1. Download PresentMon from the
    [GameTechDev/PresentMon releases](https://github.com/GameTechDev/PresentMon/releases)
-   (the console application, e.g. `PresentMon-2.3.1-x64.exe`).
-   PresentMon is **not** bundled with Raven Monitor and is never
-   downloaded by the app.
+   (the console application, e.g. `PresentMon-2.6.1-x64.exe`).
+   PresentMon is **not** downloaded by the app itself.
 2. Put `PresentMon.exe` on your PATH, or in a `tools/` folder next
    to the app — next to `RavenMonitor.exe` if you use the exe, or
    `Raven-Monitor/tools/PresentMon.exe` when running from source.
@@ -292,6 +312,7 @@ Raven-Monitor/
 │   └── app.py                 # tkinter + matplotlib UI, charts, controls, Customise view
 ├── requirements.txt
 ├── README.md
+├── THIRD-PARTY-NOTICES.txt  # PresentMon MIT licence (bundled in the zip)
 ├── LICENSE
 └── logs/                      # CSV logs go here (git-ignored)
 ```
@@ -309,9 +330,10 @@ git push origin v1.0.0
 Pushing a tag matching `v*.*.*` triggers the Windows build; a few
 minutes later a release called `v1.0.0` appears on the
 [Releases page](https://github.com/raven93939/Raven-Monitor/releases)
-with `RavenMonitor.exe` attached. You can also run the workflow
+with `RavenMonitor.exe` and the `RavenMonitor-v1.0.0-windows.zip`
+(bundled PresentMon) attached. You can also run the workflow
 manually from the repo's **Actions** tab (Run workflow) — that
-uploads the exe as a workflow artifact without creating a release,
+uploads the exe and the zip as workflow artifacts without creating a release,
 which is handy for testing the build.
 
 ## Troubleshooting
@@ -351,6 +373,19 @@ environment is activated (`.venv\Scripts\activate`) before running
 
 ## Changelog
 
+### v1.0.2 — Unreleased
+
+- Download: the release now includes a zip
+  (`RavenMonitor-v1.0.2-windows.zip`) with PresentMon 2.6.1 bundled
+  in `tools/` next to `RavenMonitor.exe`, so FPS tracking works out
+  of the box after extracting — no separate PresentMon download.
+  The standalone `RavenMonitor.exe` is still attached to the
+  release for anyone who already has PresentMon. Running Raven
+  Monitor as administrator (or "Performance Log Users") is still
+  required for FPS tracking. See
+  [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) for the
+  PresentMon MIT licence.
+
 ### v1.0.1 — Fixed
 
 - Layout: the main content now scrolls, the chart height is capped,
@@ -366,8 +401,9 @@ environment is activated (`.venv\Scripts\activate`) before running
 - Intel Arc utilisation, clock and fan can read **N/A** from
   `xpu-smi` on some drivers — a telemetry limit, not a bug.
 - CPU temperature on Windows needs LibreHardwareMonitor running.
-- FPS tracking is Windows-only and needs PresentMon; some games /
-  anti-cheat systems block frame capture.
+- FPS tracking is Windows-only and needs PresentMon — included in
+  the zip download, or installed separately for the standalone exe;
+  some games / anti-cheat systems block frame capture.
 - No per-core temperatures, no per-process list, no alerts or tray icon
   yet — those are planned for a later version.
 - Fan speed and power come from the vendor GPU tool (or

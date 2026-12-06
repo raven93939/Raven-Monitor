@@ -295,7 +295,7 @@ def find_presentmon() -> str | None:
     users can drop PresentMon there without editing PATH. The
     executable is never downloaded by this app.
     """
-    for name in ("PresentMon", "PresentMon-2.3.1-x64", "presentmon",
+    for name in ("PresentMon", "PresentMon-2.6.1-x64", "PresentMon-2.3.1-x64", "presentmon",
                  "PresentMon.exe", "presentmon.exe"):
         found = shutil.which(name)
         if found:
