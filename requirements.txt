@@ -3,3 +3,7 @@ matplotlib>=3.7
 # Optional, Windows only — enables CPU temperature via
 # LibreHardwareMonitor / OpenHardwareMonitor over WMI:
 # wmi>=1.5
+# Optional, any platform — enables minimise to system tray.
+# Installed by the Windows/Linux builds so the shipped app has it;
+# the app still runs fine without it (the tray setting greys out).
+pystray>=0.19

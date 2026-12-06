@@ -7,6 +7,7 @@ __pycache__/
 .Python
 logs/*.csv
 config.json
+sessions.json
 # PyInstaller build outputs (the spec file itself is tracked)
 dist/
 build/

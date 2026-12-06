@@ -331,14 +331,13 @@ def presentmon_available() -> bool:
     return find_presentmon() is not None
 
 
-def auto_detect_target() -> str | None:
-    """Exe name of the foreground window's process, or None.
+def _foreground_window_info():
+    """Foreground window: (process name, window rect, monitor rect).
 
-    Windows only, via the Win32 foreground window. This is only a
-    suggestion to pre-fill the target field — any process can be a
-    game, and the user can type any exe name instead. Returns None
-    on other platforms or when the foreground process cannot be
-    identified.
+    Windows only, via Win32. Rects are (left, top, right, bottom).
+    The monitor rect is the monitor the window is on, so a game
+    fullscreen on a second monitor still counts as fullscreen.
+    Returns None on other platforms or on any failure.
     """
     if platform.system() != "Windows":
         return None
@@ -356,9 +355,176 @@ def auto_detect_target() -> str | None:
             return None
         import psutil
 
-        return psutil.Process(pid.value).name()
+        name = psutil.Process(pid.value).name()
+        rect = ctypes.wintypes.RECT()
+        if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return None
+        window_rect = (rect.left, rect.top, rect.right, rect.bottom)
+        # Monitor the window is on (MONITOR_DEFAULTTONEAREST = 2).
+        monitor_rect = None
+        monitor = user32.MonitorFromWindow(hwnd, 2)
+        if monitor:
+            class MONITORINFO(ctypes.Structure):
+                _fields_ = [
+                    ("cbSize", ctypes.wintypes.DWORD),
+                    ("rcMonitor", ctypes.wintypes.RECT),
+                    ("rcWork", ctypes.wintypes.RECT),
+                    ("dwFlags", ctypes.wintypes.DWORD),
+                ]
+
+            info = MONITORINFO()
+            info.cbSize = ctypes.sizeof(MONITORINFO)
+            if user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+                r = info.rcMonitor
+                monitor_rect = (r.left, r.top, r.right, r.bottom)
+        if monitor_rect is None:
+            # Fall back to the primary screen size.
+            monitor_rect = (
+                0,
+                0,
+                user32.GetSystemMetrics(0),
+                user32.GetSystemMetrics(1),
+            )
+        return (name, window_rect, monitor_rect)
     except Exception:
         return None
+
+
+def auto_detect_target() -> str | None:
+    """Exe name of the foreground window's process, or None.
+
+    Windows only, via the Win32 foreground window. This is only a
+    suggestion to pre-fill the target field — any process can be a
+    game, and the user can type any exe name instead. Returns None
+    on other platforms or when the foreground process cannot be
+    identified.
+    """
+    info = _foreground_window_info()
+    return info[0] if info else None
+
+
+# ---------------------------------------------------------------------------
+# Game detection — is a game running right now?
+#
+# Heuristic (deliberately conservative — a wrong "track this?"
+# prompt is worse than no prompt):
+#   1. The foreground window's process must not be a known non-game
+#      app (see _NON_GAME_PROCESSES: system shell, browsers,
+#      launchers/stores, chat, editors, Raven Monitor itself).
+#   2. The foreground window must cover (nearly) the whole monitor
+#      it is on — a strong game signal for fullscreen / borderless
+#      fullscreen games.
+# Both must hold, otherwise detect_running_game() returns None and
+# the app never prompts. No game name is ever hardcoded: anything
+# fullscreen that is not on the exclusion list counts.
+#
+# Limits, by design:
+# - Windowed games are NOT detected (their window does not cover
+#   the screen). Use Detect, Browse or type the name for those.
+# - A fullscreen non-game app that is not on the exclusion list
+#   (e.g. a fullscreen slideshow) can still trigger a prompt —
+#   which is why the prompt is a question, not an auto-start.
+# - Only the foreground window is considered; a game running
+#   behind another window is not detected.
+# ---------------------------------------------------------------------------
+
+_NON_GAME_PROCESSES = frozenset({
+    # Windows shell / system
+    "explorer.exe", "dwm.exe", "shellexperiencehost.exe",
+    "startmenuexperiencehost.exe", "searchui.exe", "searchhost.exe",
+    "taskmgr.exe", "sihost.exe", "textinputhost.exe",
+    "applicationframehost.exe", "fontdrvhost.exe", "csrss.exe",
+    "winlogon.exe", "wininit.exe", "services.exe", "lsass.exe",
+    "smss.exe", "spoolsv.exe", "audiodg.exe",
+    # Raven Monitor itself (and the interpreter when run from source)
+    "ravenmonitor.exe", "python.exe", "pythonw.exe",
+    # Browsers (a fullscreen video in a browser is not a game)
+    "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe",
+    "opera.exe", "arc.exe", "vivaldi.exe", "whale.exe",
+    # Game launchers / stores (the launcher is not the game)
+    "steam.exe", "steamwebhelper.exe", "epicgameslauncher.exe",
+    "origin.exe", "eaapp.exe", "eadesktop.exe", "battle.net.exe",
+    "battlenet.exe", "ubisoftconnect.exe", "goggalaxy.exe",
+    "riotclientservices.exe", "minecraftlauncher.exe",
+    # Chat / media / streaming
+    "discord.exe", "discordcanary.exe", "discordptb.exe",
+    "spotify.exe", "slack.exe", "teams.exe", "telegram.exe",
+    "whatsapp.exe", "zoom.exe", "obs64.exe", "obs32.exe",
+    # Editors, office, documents, media players
+    "code.exe", "notepad.exe", "notepad++.exe", "devenv.exe",
+    "powerpnt.exe", "winword.exe", "excel.exe", "outlook.exe",
+    "onenote.exe", "acrobat.exe", "acrord32.exe", "vlc.exe",
+    "wmplayer.exe",
+})
+
+# A window counts as (nearly) fullscreen when it covers at least
+# this share of its monitor's width and height. 0.95 leaves room
+# for a visible taskbar / window border on borderless games.
+_FULLSCREEN_COVERAGE = 0.95
+
+
+def is_excluded_process(name: str | None) -> bool:
+    """True when ``name`` is a known non-game process (or empty)."""
+    if not name:
+        return True
+    return name.strip().lower() in _NON_GAME_PROCESSES
+
+
+def is_fullscreen_rect(rect, monitor_rect) -> bool:
+    """True when ``rect`` covers (nearly) all of ``monitor_rect``.
+
+    Both are (left, top, right, bottom). Pure geometry, no OS calls.
+    """
+    try:
+        left, top, right, bottom = rect
+        mleft, mtop, mright, mbottom = monitor_rect
+    except Exception:
+        return False
+    rect_w, rect_h = right - left, bottom - top
+    mon_w, mon_h = mright - mleft, mbottom - mtop
+    if rect_w <= 0 or rect_h <= 0 or mon_w <= 0 or mon_h <= 0:
+        return False
+    return (
+        rect_w >= _FULLSCREEN_COVERAGE * mon_w
+        and rect_h >= _FULLSCREEN_COVERAGE * mon_h
+    )
+
+
+def exe_name_from_path(path: str | None) -> str | None:
+    """Exe name from a picked file path (PresentMon matches by name).
+
+    Returns the base name, or None for an empty path.
+    """
+    if not path:
+        return None
+    name = os.path.basename(str(path)).strip()
+    return name or None
+
+
+def detect_running_game(foreground_info=None) -> str | None:
+    """Exe name of a game that appears to be running, or None.
+
+    With no argument, inspects the real foreground window on
+    Windows (returns None on other platforms). ``foreground_info``
+    is a test hook: a (name, window rect, monitor rect) tuple as
+    returned by ``_foreground_window_info`` — when given, the
+    heuristic runs on it without touching the OS, which is how the
+    tests exercise it on non-Windows machines. A game counts only
+    when the foreground process is not on the exclusion list AND
+    its window is (nearly) fullscreen on its monitor.
+    """
+    if foreground_info is None:
+        if platform.system() != "Windows":
+            return None
+        foreground_info = _foreground_window_info()
+    if not foreground_info:
+        return None
+    name, rect, monitor_rect = foreground_info
+    if not name or is_excluded_process(name):
+        return None
+    if not is_fullscreen_rect(rect, monitor_rect):
+        return None
+    return name
 
 
 def list_candidate_processes() -> list[str]:

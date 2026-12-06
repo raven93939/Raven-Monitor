@@ -1030,6 +1030,9 @@ class Collector:
         self._prev_disk = psutil.disk_io_counters()
         self._prev_net = psutil.net_io_counters()
         self._prev_time = time.monotonic()
+        # Boot time never changes while the app runs: read it once
+        # instead of asking psutil on every 1 s tick.
+        self._boot_time = psutil.boot_time()
         # Prime psutil's CPU percentage (first call always returns 0.0).
         psutil.cpu_percent(interval=None)
 
@@ -1048,7 +1051,9 @@ class Collector:
         freq = psutil.cpu_freq()
         mem = psutil.virtual_memory()
         gpu = get_gpu_live(self.info.gpu_vendor)
-        boot = psutil.boot_time()
+        # One wall-clock read per tick: the sample timestamp and
+        # the uptime share it (they used to call time.time() twice).
+        now_wall = time.time()
 
         # FPS stats come from the FpsTracker, if one was supplied and
         # is running; otherwise all FPS fields stay None (N/A).
@@ -1064,7 +1069,7 @@ class Collector:
                 pass
 
         return Sample(
-            timestamp=time.time(),
+            timestamp=now_wall,
             cpu_percent=psutil.cpu_percent(interval=None),
             cpu_temp_c=get_cpu_temp(),
             cpu_freq_mhz=float(freq.current) if freq else None,
@@ -1087,7 +1092,7 @@ class Collector:
             disk_write_bps=max(disk_write_bps, 0.0),
             net_down_bps=max(net_down_bps, 0.0),
             net_up_bps=max(net_up_bps, 0.0),
-            uptime_seconds=time.time() - boot,
+            uptime_seconds=now_wall - self._boot_time,
         )
 
 

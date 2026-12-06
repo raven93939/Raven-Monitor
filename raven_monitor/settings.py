@@ -115,20 +115,202 @@ def normalise_visibility(raw: object) -> dict[str, bool]:
 
 def load_visibility(path: str | None = None) -> dict[str, bool]:
     """Load visibility choices; all visible on missing/corrupt file."""
-    path = path or default_config_path()
-    try:
-        with open(path, encoding="utf-8") as fh:
-            return normalise_visibility(json.load(fh))
-    except (OSError, ValueError):
-        return default_visibility()
+    return load_config(path)["visible"]
 
 
 def save_visibility(visibility: dict[str, bool],
                     path: str | None = None) -> bool:
-    """Save visibility choices. Returns False (no crash) on failure."""
+    """Save visibility choices, keeping any saved feature settings.
+
+    Returns False (no crash) on failure.
+    """
+    config = load_config(path)
+    config["visible"] = {
+        key: bool(visibility.get(key, True)) for key in ALL_KEYS}
+    return save_config(config["visible"], config["settings"], path)
+
+
+# ---------------------------------------------------------------------------
+# Feature settings — the Settings window (see app.py).
+#
+# Each entry is one real switch or number, with a plain-English
+# label and a one-line description of what it does and why you
+# would want it. "kind" is "bool" (a checkbox) or "int" (a number
+# box with min/max). "windows_only" entries are hidden entirely
+# on Linux, the same way the FPS toggles are — a setting for a
+# feature the platform does not have must never appear there.
+# ---------------------------------------------------------------------------
+
+FEATURE_SETTINGS: list[dict] = [
+    {
+        "key": "alerts_enabled",
+        "label": "Temperature alerts",
+        "description": "Warns you while you play when the GPU or CPU "
+                       "stays too hot for 10 seconds — so you can act "
+                       "before the hardware slows itself down.",
+        "kind": "bool",
+        "default": True,
+    },
+    {
+        "key": "alert_gpu_temp_c",
+        "label": "GPU alert temperature",
+        "description": "GPU temperature that counts as too hot. Most "
+                       "graphics cards are built to run up to about "
+                       "85–90 °C, so 85 °C is a sensible warning line.",
+        "kind": "int",
+        "default": 85,
+        "min": 40,
+        "max": 110,
+        "unit": "°C",
+    },
+    {
+        "key": "alert_cpu_temp_c",
+        "label": "CPU alert temperature",
+        "description": "CPU temperature that counts as too hot. Most "
+                       "desktop CPUs are fine into the low 90s, so "
+                       "90 °C is a sensible warning line.",
+        "kind": "int",
+        "default": 90,
+        "min": 40,
+        "max": 110,
+        "unit": "°C",
+    },
+    {
+        "key": "tray_enabled",
+        "label": "Minimise to tray",
+        "description": "Closing the window hides Raven Monitor in the "
+                       "system tray instead of quitting, so it keeps "
+                       "monitoring while you play. Right-click the "
+                       "tray icon to bring it back or quit.",
+        "kind": "bool",
+        "default": False,
+    },
+    {
+        "key": "game_prompt_enabled",
+        "label": "Ask about a running game",
+        "description": "When the app opens and a game looks like it "
+                       "is already running, ask whether to track it — "
+                       "instead of making you type the game in.",
+        "kind": "bool",
+        "default": True,
+        "windows_only": True,
+    },
+    {
+        "key": "record_sessions",
+        "label": "Record gaming sessions",
+        "description": "Keeps a history of your finished sessions "
+                       "(play time, FPS, temperatures) so you can "
+                       "look back and compare them. Turn off if you "
+                       "do not want any session history kept.",
+        "kind": "bool",
+        "default": True,
+    },
+    {
+        "key": "show_session_summary",
+        "label": "Show session summary when a session ends",
+        "description": "Pops up the summary (stats and upgrade advice) "
+                       "when a game closes. Turn off for a quiet "
+                       "finish — sessions are still recorded and "
+                       "listed under Sessions.",
+        "kind": "bool",
+        "default": True,
+    },
+    {
+        "key": "advisor_enabled",
+        "label": "Upgrade advisor recommendations",
+        "description": "Adds plain-English upgrade advice to session "
+                       "summaries, based on sustained problems in the "
+                       "session. Turn off if you only want the raw "
+                       "numbers.",
+        "kind": "bool",
+        "default": True,
+    },
+]
+
+
+def settings_for_platform() -> list[dict]:
+    """Feature settings that apply on this platform, in order.
+
+    Windows-only settings (game prompt — FPS tracking is Windows
+    only) are dropped on Linux, so they never appear in the
+    Settings window there.
+    """
+    return [entry for entry in FEATURE_SETTINGS
+            if not (entry.get("windows_only") and not FPS_SUPPORTED)]
+
+
+def default_settings() -> dict:
+    """First-run feature settings (the Settings window defaults)."""
+    return {entry["key"]: entry["default"] for entry in FEATURE_SETTINGS}
+
+
+def normalise_settings(raw: object) -> dict:
+    """Coerce loaded data to a full settings dict.
+
+    Unknown keys are ignored, missing keys take their defaults,
+    wrong types fall back to the default, and numbers are clamped
+    to their min/max. Anything that is not a dict at all falls
+    back to all defaults — so an old config.json that only has a
+    "visible" section (from before settings existed) still loads
+    fine, with every feature at its default.
+    """
+    result = default_settings()
+    if not isinstance(raw, dict):
+        return result
+    stored = raw.get("settings")
+    if not isinstance(stored, dict):
+        return result
+    by_key = {entry["key"]: entry for entry in FEATURE_SETTINGS}
+    for key, value in stored.items():
+        entry = by_key.get(key)
+        if entry is None:
+            continue
+        if entry["kind"] == "bool":
+            if isinstance(value, bool):
+                result[key] = value
+        elif entry["kind"] == "int":
+            if isinstance(value, bool):
+                continue
+            try:
+                number = int(value)
+            except (TypeError, ValueError):
+                continue
+            result[key] = max(entry["min"], min(entry["max"], number))
+    return result
+
+
+def load_config(path: str | None = None) -> dict:
+    """Whole config file: {"visible": ..., "settings": ...}.
+
+    Missing or corrupt file (or an old file with only "visible")
+    falls back to defaults for whatever is missing.
+    """
     path = path or default_config_path()
-    data = {"visible": {key: bool(visibility.get(key, True))
-                        for key in ALL_KEYS}}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError):
+        raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
+    return {
+        "visible": normalise_visibility(raw),
+        "settings": normalise_settings(raw),
+    }
+
+
+def save_config(visibility: dict[str, bool], settings: dict,
+                path: str | None = None) -> bool:
+    """Save visibility and feature settings together.
+
+    Returns False (no crash) on failure.
+    """
+    path = path or default_config_path()
+    data = {
+        "visible": {key: bool(visibility.get(key, True))
+                    for key in ALL_KEYS},
+        "settings": normalise_settings({"settings": settings}),
+    }
     try:
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(data, fh, indent=2)
@@ -136,6 +318,18 @@ def save_visibility(visibility: dict[str, bool],
     except OSError:
         return False
     return True
+
+
+def load_settings(path: str | None = None) -> dict:
+    """Load feature settings; defaults on missing/corrupt file."""
+    return load_config(path)["settings"]
+
+
+def save_settings(settings: dict, path: str | None = None) -> bool:
+    """Save feature settings, keeping any saved visibility choices."""
+    config = load_config(path)
+    config["settings"] = normalise_settings({"settings": settings})
+    return save_config(config["visible"], config["settings"], path)
 
 
 def visible_cards(visibility: dict[str, bool]) -> list[str]:

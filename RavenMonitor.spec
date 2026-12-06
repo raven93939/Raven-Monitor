@@ -48,6 +48,11 @@ a = Analysis(
         # with "No module named 'PIL._tkinter_finder'".
         "PIL._tkinter_finder",
         "PIL._imagingtk",
+        # pystray loads its platform backend dynamically, so PyInstaller
+        # cannot see it — without this the tray is silently unavailable
+        # in the frozen exe even though pystray is installed.
+        "pystray",
+        "pystray._win32",
     ],
     hookspath=[],
     hooksconfig={},

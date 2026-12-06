@@ -6,8 +6,11 @@ fills under the charts. All sensor reading is done by
 ``collector.Collector``; FPS tracking is done by ``fps.FpsTracker``
 (PresentMon on Windows). This module only displays values, draws
 the scrolling charts, and handles the controls (refresh rate,
-pause/resume, clear history, CSV logging, FPS target, and the
-"Customise view" visibility toggles in ``settings``).
+pause/resume, clear history, CSV logging, FPS target, the
+"Customise view" visibility toggles and the Settings window in
+``settings``), the live temperature alerts (``alerts``), the
+system tray (``tray``), and the session share / compare windows
+(``share`` / ``compare``).
 
 FPS tracking is Windows-only. On Linux the FPS cards, the FPS
 chart, the FPS tracking row and the FPS toggles are removed
@@ -28,19 +31,33 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
 import tkinter as tk
-from tkinter import ttk
+from tkinter import filedialog, messagebox, ttk
 
+from .advisor import analyse as analyse_session, too_short_for_advice
+from .alerts import TemperatureAlerts
 from .collector import Collector, open_log_file, write_log_row
-from .fps import FPS_SUPPORTED, FpsTracker, auto_detect_target, presentmon_available
+from .compare import compare_sessions
+from .fps import (
+    FPS_SUPPORTED,
+    FpsTracker,
+    auto_detect_target,
+    detect_running_game,
+    exe_name_from_path,
+    presentmon_available,
+)
+from .session import SessionRecorder, SessionStore, SessionSummary, format_duration
 from .settings import (
     CARD_ITEMS,
     CHART_ITEMS,
     default_config_path,
     is_visible,
-    load_visibility,
-    save_visibility,
+    load_config,
+    save_config,
+    settings_for_platform,
     visible_charts,
 )
+from .share import render_share_card, share_text
+from .tray import TrayController, tray_available
 from .paths import project_root
 
 # ---------------------------------------------------------------------------
@@ -134,6 +151,31 @@ if not FPS_SUPPORTED:
 
 HISTORY_SECONDS = 60
 
+# Chart lookup by key, built once: _redraw_charts used to rebuild
+# this dict from CHARTS on every 1 s tick.
+_CHART_BY_KEY = {c[0]: c[1:] for c in CHARTS}
+
+# The header gradient bar's 120 blended colours, computed once at
+# import: _draw_gradient_bar used to re-blend all 120 on every
+# window resize.
+_GRADIENT_STEPS = 120
+_GRADIENT_COLOURS = tuple(
+    _blend_hex(ACCENT, ACCENT_SKY, i / (_GRADIENT_STEPS - 1))
+    for i in range(_GRADIENT_STEPS)
+)
+
+# Blitting (see _redraw_charts): axis limits are only re-applied
+# when they move by more than these tolerances, so the cached
+# chart background stays valid across ticks and the figure is
+# re-rendered only when something actually changed. The
+# differences this allows are far below what the eye can see
+# (half a second on a 60 s axis, 5% on a temperature axis),
+# and the tick labels never change because of them.
+_XLIM_EXTEND_TOLERANCE_S = 0.5
+_XLIM_SHRINK_TOLERANCE_S = 2.0
+_YLIM_REL_TOLERANCE = 0.05
+_YLIM_MIN_TOLERANCE = 1.0
+
 
 # ---------------------------------------------------------------------------
 # Formatting helpers — "N/A" is always shown for missing sensors
@@ -220,22 +262,71 @@ class RavenMonitorApp:
         self._log_fh = None
         self._log_path: str | None = None
 
+        # Gaming sessions (see session.py / advisor.py): the recorder
+        # is None when no session is running. The store is the
+        # sessions.json history.
+        self._session_recorder: SessionRecorder | None = None
+        self._session_store = SessionStore()
+        self._session_btn: tk.Button | None = None
+        # "Game detected?" prompt: asked at most once per app run.
+        self._game_prompt_asked = False
+
+        # Temperature alerts (see alerts.py): one state machine,
+        # fed every tick. Fired alerts are recorded with their
+        # timestamps so the session summary can count them.
+        self._alerts = TemperatureAlerts()
+        self._alert_events: list = []
+        self._alert_banner: tk.Frame | None = None
+        self._alert_banner_var = tk.StringVar(value="")
+        # System tray (see tray.py): optional — the controller
+        # degrades to "not available" without pystray installed.
+        self._tray = TrayController(
+            self.root.after, self._restore_from_tray,
+            self._quit_from_tray)
+        self._really_quitting = False
+        # Set when the tray icon could not be created: the next
+        # close then quits for real instead of minimising again
+        # (otherwise the app could never be closed at all).
+        self._tray_failed = False
+
         # Scrolling history: timestamps + one deque per charted metric.
         self.times: deque[float] = deque()
         self.history: dict[str, deque] = {
             key: deque() for key, *_ in CHARTS
         }
 
+        # Card labels: last formatted string per card, so
+        # _update_cards only touches a label when its text actually
+        # changed (setting a StringVar re-renders its label even
+        # when the text is identical).
+        self._card_last: dict[str, str] = {}
+
+        # Chart blitting (see _redraw_charts): the cached
+        # background (axes, grid, labels — everything except the
+        # lines and fills), the figure size it was captured at,
+        # and the axis limits currently applied per chart.
+        self._chart_bg = None
+        self._chart_bg_size: tuple[float, float] | None = None
+        self._chart_limits: dict[str, tuple[float, float, float, float]] = {}
+        # True while a _redraw_charts is already queued on idle
+        # (see _on_chart_canvas_configure): resize drags fire
+        # many Configure events, and each must not queue another.
+        self._chart_redraw_pending = False
         self._card_vars: dict[str, tk.StringVar] = {}
         self._overview_vars: dict[str, tk.StringVar] = {}
         self._status_var = tk.StringVar(value="● LIVE — updating every 1 s")
 
-        # Visibility toggles ("Customise view"). Loaded from
-        # config.json if it exists; everything visible on first run
-        # or if the file is missing/corrupt (see settings.py).
+        # Visibility toggles ("Customise view") and feature
+        # settings (Settings window). Both live in config.json;
+        # everything is visible / default on first run or if the
+        # file is missing/corrupt (see settings.py).
         self._config_path = default_config_path()
-        self._visibility: dict[str, bool] = load_visibility(
-            self._config_path)
+        _config = load_config(self._config_path)
+        self._visibility: dict[str, bool] = _config["visible"]
+        self._settings: dict = _config["settings"]
+        self._alerts.set_thresholds(
+            float(self._settings["alert_gpu_temp_c"]),
+            float(self._settings["alert_cpu_temp_c"]))
         self._view_vars: dict[str, tk.BooleanVar] = {}
         self._card_frames: dict[str, tk.Frame] = {}
         self._card_rows: list[tuple[tk.Frame, list[str]]] = []
@@ -249,7 +340,48 @@ class RavenMonitorApp:
 
         self._after_id: str | None = None
         self._build_ui()
+        self._apply_settings_to_ui()
         self._tick()
+        # Shortly after launch, offer to track a game that is
+        # already running (Windows only, once per run — see
+        # _maybe_prompt_running_game). The delay keeps it out of
+        # the way of the app starting up.
+        self.root.after(1500, self._maybe_prompt_running_game)
+
+    def _save_config(self) -> bool:
+        """Save visibility + feature settings to config.json."""
+        return save_config(self._visibility, self._settings,
+                           self._config_path)
+
+    def _build_alert_banner(self) -> None:
+        """Red alert banner under the header (hidden by default)."""
+        banner = tk.Frame(self.root, bg="#3d1d1d",
+                          highlightbackground=RED,
+                          highlightthickness=1, bd=0)
+        self._alert_banner = banner
+        tk.Label(banner, text="⚠", font=("Segoe UI", 12, "bold"),
+                 bg="#3d1d1d", fg=RED).pack(side="left", padx=(12, 4))
+        tk.Label(banner, textvariable=self._alert_banner_var,
+                 font=("Segoe UI", 10, "bold"), bg="#3d1d1d",
+                 fg=TEXT, wraplength=900, justify="left").pack(
+                     side="left", fill="x", expand=True, pady=6)
+        tk.Button(banner, text="Dismiss",
+                  command=self._hide_alert_banner,
+                  bg="#3d1d1d", fg=MUTED, relief="flat", padx=10,
+                  activebackground="#4d2424",
+                  activeforeground=TEXT).pack(side="right", padx=8)
+
+    def _show_alert_banner(self, event) -> None:
+        """Show the banner for a fired alert (latest one wins)."""
+        if self._alert_banner is None:
+            return
+        self._alert_banner_var.set(event.message)
+        self._alert_banner.pack(fill="x", padx=16, pady=(2, 4))
+
+    def _hide_alert_banner(self) -> None:
+        """Dismiss the banner (the alert state itself is unchanged)."""
+        if self._alert_banner is not None:
+            self._alert_banner.pack_forget()
 
     # -- layout ------------------------------------------------------------
 
@@ -294,6 +426,10 @@ class RavenMonitorApp:
         self._gradient_bar.bind("<Configure>",
                                 lambda _e: self._draw_gradient_bar())
         self._draw_gradient_bar()
+
+        # Temperature-alert banner: hidden until an alert fires,
+        # then it sits under the header where it cannot be missed.
+        self._build_alert_banner()
 
         # Bottom bars are pinned: pack them (side="bottom") before
         # the scrolling middle, so Refresh / Pause / FPS tracking
@@ -373,10 +509,11 @@ class RavenMonitorApp:
         if width <= 1:
             width = 1180
         bar.delete("all")
-        steps = 120
-        step_w = max(width / steps, 1)
-        for i in range(steps):
-            colour = _blend_hex(ACCENT, ACCENT_SKY, i / max(steps - 1, 1))
+        # Colours are pre-blended once at import (see
+        # _GRADIENT_COLOURS); only the line positions depend on
+        # the current width.
+        step_w = max(width / _GRADIENT_STEPS, 1)
+        for i, colour in enumerate(_GRADIENT_COLOURS):
             bar.create_line(i * step_w, 0, (i + 1) * step_w, 0,
                             fill=colour, width=3)
 
@@ -509,7 +646,243 @@ class RavenMonitorApp:
             self._visible_chart_keys = new_keys
             self._rebuild_charts()
         if save:
-            save_visibility(self._visibility, self._config_path)
+            self._save_config()
+
+    # -- Settings window --------------------------------------------------
+    # One place to turn features on/off and see what each one does,
+    # so the app never throws features at people with no
+    # explanation. Every change applies immediately and is saved to
+    # config.json. The "Customise view" panel (cards/charts) stays
+    # where it is — Settings links to it instead of duplicating it.
+
+    def _show_settings(self) -> None:
+        window = tk.Toplevel(self.root)
+        window.title("Settings")
+        window.configure(bg=BG)
+        window.geometry("640x660")
+        window.transient(self.root)
+        tk.Label(window, text="Settings", font=TITLE_FONT,
+                 bg=BG, fg=TEXT).pack(anchor="w", padx=16, pady=(14, 2))
+        tk.Label(window,
+                 text="Turn features on or off. Every change applies "
+                      "immediately and is saved.",
+                 font=SUBTITLE_FONT, bg=BG, fg=MUTED, wraplength=600,
+                 justify="left").pack(anchor="w", padx=16, pady=(0, 8))
+
+        body = tk.Frame(window, bg=BG)
+        body.pack(fill="both", expand=True, padx=16)
+
+        widgets: dict[str, object] = {}
+
+        def _sync() -> None:
+            """Enable/disable controls that depend on other settings."""
+            summary_cb = widgets.get("show_session_summary_cb")
+            if summary_cb is not None:
+                state = ("normal" if self._settings.get(
+                    "record_sessions", True) else "disabled")
+                summary_cb.configure(state=state)
+
+        def _on_bool(key: str, var: tk.BooleanVar) -> None:
+            self._settings[key] = bool(var.get())
+            self._save_config()
+            _sync()
+            self._apply_settings_to_ui()
+
+        def _on_int(key: str, var: tk.StringVar, entry: tk.Entry,
+                    default: int, minimum: int, maximum: int) -> None:
+            """Validate a number box: bad input reverts, else save."""
+            try:
+                value = int(var.get().strip())
+            except ValueError:
+                var.set(str(self._settings.get(key, default)))
+                return
+            value = max(minimum, min(maximum, value))
+            var.set(str(value))
+            self._settings[key] = value
+            self._save_config()
+            self._apply_settings_to_ui()
+
+        groups: dict[str, list[dict]] = {}
+        for entry in settings_for_platform():
+            groups.setdefault(
+                "Alerts" if entry["key"].startswith("alert")
+                else "System tray" if entry["key"] == "tray_enabled"
+                else "Sessions" if entry["key"] in (
+                    "record_sessions", "show_session_summary",
+                    "advisor_enabled")
+                else "Game detection", []).append(entry)
+        order = ["Alerts", "System tray", "Sessions", "Game detection"]
+        for title in order:
+            entries = groups.get(title)
+            if not entries:
+                continue
+            frame = tk.LabelFrame(body, text=title, bg=PANEL, fg=MUTED,
+                                  bd=1, relief="solid",
+                                  highlightbackground=PANEL_BORDER,
+                                  padx=10, pady=6)
+            frame.pack(fill="x", pady=4)
+            for entry in entries:
+                key = entry["key"]
+                if entry["kind"] == "bool":
+                    var = tk.BooleanVar(
+                        value=bool(self._settings.get(
+                            key, entry["default"])))
+                    cb = tk.Checkbutton(
+                        frame, text=entry["label"], variable=var,
+                        bg=PANEL, fg=TEXT, selectcolor=PANEL,
+                        activebackground=PANEL, activeforeground=TEXT,
+                        command=lambda k=key, v=var: _on_bool(k, v))
+                    cb.pack(anchor="w")
+                    widgets[f"{key}_cb"] = cb
+                    if key == "tray_enabled" and not tray_available():
+                        cb.configure(state="disabled")
+                else:
+                    row = tk.Frame(frame, bg=PANEL)
+                    row.pack(fill="x", anchor="w")
+                    tk.Label(row, text=entry["label"], bg=PANEL,
+                             fg=TEXT).pack(side="left")
+                    var = tk.StringVar(value=str(self._settings.get(
+                        key, entry["default"])))
+                    box = tk.Entry(row, textvariable=var, width=6,
+                                   bg=BG, fg=TEXT, relief="flat",
+                                   insertbackground=TEXT)
+                    box.pack(side="left", padx=6)
+                    tk.Label(row, text=entry.get("unit", ""),
+                             bg=PANEL, fg=MUTED).pack(side="left")
+                    box.bind(
+                        "<FocusOut>",
+                        lambda _e, k=key, v=var, b=box: _on_int(
+                            k, v, b, entry["default"], entry["min"],
+                            entry["max"]))
+                    box.bind(
+                        "<Return>",
+                        lambda _e, k=key, v=var, b=box: _on_int(
+                            k, v, b, entry["default"], entry["min"],
+                            entry["max"]))
+                tk.Label(frame, text=entry["description"],
+                         font=SUBTITLE_FONT, bg=PANEL, fg=MUTED,
+                         wraplength=560, justify="left").pack(
+                             anchor="w", padx=22, pady=(0, 6))
+            if title == "System tray" and not tray_available():
+                tk.Label(frame,
+                         text="Not available on this system — the tray "
+                              "needs the optional pystray package "
+                              "(see README). The app will minimise "
+                              "normally instead.",
+                         font=SUBTITLE_FONT, bg=PANEL, fg=AMBER,
+                         wraplength=560, justify="left").pack(
+                             anchor="w", padx=22, pady=(0, 6))
+
+        # What you see: Customise view stays where it is.
+        view_frame = tk.LabelFrame(body, text="What you see",
+                                   bg=PANEL, fg=MUTED, bd=1,
+                                   relief="solid",
+                                   highlightbackground=PANEL_BORDER,
+                                   padx=10, pady=6)
+        view_frame.pack(fill="x", pady=4)
+        tk.Label(view_frame,
+                 text="Which cards, charts and the system overview are "
+                      "shown lives in “Customise view” at the top of "
+                      "the main window.",
+                 font=SUBTITLE_FONT, bg=PANEL, fg=MUTED, wraplength=560,
+                 justify="left").pack(anchor="w", padx=4, pady=(0, 6))
+
+        def _open_customise() -> None:
+            window.destroy()
+            if not self._view_expanded:
+                self._toggle_view_panel()
+            self._scroll_canvas.yview_moveto(0)
+
+        tk.Button(view_frame, text="Open Customise view",
+                  command=_open_customise,
+                  bg=BG, fg=TEXT, relief="flat", padx=12, pady=4,
+                  activebackground=PANEL_HOVER,
+                  activeforeground=TEXT).pack(anchor="w", padx=4)
+        _sync()
+        tk.Button(window, text="Close", command=window.destroy,
+                  bg=ACCENT, fg="#ffffff", relief="flat",
+                  padx=16, pady=6, activebackground=ACCENT_SKY,
+                  activeforeground="#ffffff").pack(pady=(0, 14))
+
+    def _session_recommendations(self, summary: SessionSummary) -> list:
+        """Advisor recommendations for a summary, if enabled."""
+        if not self._settings.get("advisor_enabled", True):
+            return []
+        if too_short_for_advice(summary):
+            return []
+        return analyse_session(summary)
+
+    def _share_summary(self, parent, summary: SessionSummary,
+                       alert_count: int = 0) -> None:
+        """Share one session: save a card image, copy the text.
+
+        The PNG goes wherever the user chooses in the save dialog
+        (never into the repo unasked); the plain-text version is
+        copied to the clipboard for pasting into Discord or chat.
+        """
+        recommendations = self._session_recommendations(summary)
+        text = share_text(summary, recommendations, alert_count)
+        copied = False
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+            copied = True
+        except Exception:
+            copied = False
+        path = filedialog.asksaveasfilename(
+            parent=parent, title="Save session card",
+            defaultextension=".png",
+            filetypes=[("PNG image", "*.png")],
+            initialfile=f"raven-session-{summary.started_label[:10]}.png")
+        saved = ""
+        if path:
+            saved = render_share_card(summary, recommendations, path,
+                                      alert_count)
+        if saved and copied:
+            messagebox.showinfo(
+                "Shared",
+                f"Session card saved to:\n{saved}\n\nThe text "
+                f"version was also copied to the clipboard — paste "
+                f"it into Discord or any chat.",
+                parent=parent)
+        elif saved:
+            messagebox.showinfo(
+                "Shared", f"Session card saved to:\n{saved}",
+                parent=parent)
+        elif copied:
+            messagebox.showinfo(
+                "Shared",
+                "The text version was copied to the clipboard — "
+                "paste it into Discord or any chat.\n\n(The image "
+                "was not saved.)",
+                parent=parent)
+        else:
+            messagebox.showwarning(
+                "Could not share",
+                "Neither the image nor the text could be saved on "
+                "this system.",
+                parent=parent)
+
+    def _apply_settings_to_ui(self) -> None:
+        """Apply settings that change live behaviour.
+
+        Called after any Settings change and once at startup:
+        alert thresholds, and whether the Start session button is
+        usable (recording off means there is nothing to start).
+        """
+        try:
+            self._alerts.set_thresholds(
+                float(self._settings.get("alert_gpu_temp_c", 85)),
+                float(self._settings.get("alert_cpu_temp_c", 90)))
+        except (TypeError, ValueError):
+            pass
+        if self._session_btn is not None:
+            state = ("normal" if self._settings.get(
+                "record_sessions", True) else "disabled")
+            try:
+                self._session_btn.configure(state=state)
+            except tk.TclError:
+                pass
 
     def _build_overview(self) -> None:
         info = self.collector.info
@@ -658,6 +1031,11 @@ class RavenMonitorApp:
             self.fig = None
         self.lines = {}
         self.fills = {}
+        # A new figure means a new background: nothing cached
+        # from the old one is valid any more.
+        self._chart_bg = None
+        self._chart_bg_size = None
+        self._chart_limits = {}
 
         visible = list(self._visible_chart_keys)
         if not visible:
@@ -710,17 +1088,63 @@ class RavenMonitorApp:
                 spine.set_linewidth(0.8)
             ax.tick_params(labelsize=8)
             (line,) = ax.plot([], [], color=colour, linewidth=2.0)
+            # Animated artists are skipped by a full figure draw:
+            # _redraw_charts paints them itself with draw_artist
+            # (see the blitting note there). That is what lets a
+            # tick re-render only the lines and fills instead of
+            # the whole figure.
+            line.set_animated(True)
             self.lines[key] = line
             self.fills[key] = []
+            self._chart_limits[key] = (0, HISTORY_SECONDS, 0, ymax)
 
         self.canvas = FigureCanvasTkAgg(self.fig, master=self._scroll_inner)
         self._canvas_widget = self.canvas.get_tk_widget()
+        # A window resize makes matplotlib resize the figure and
+        # redraw it on idle (background only, since the data
+        # artists are animated). Invalidate the cached background
+        # and repaint with data right away, so the chart is never
+        # left showing empty axes.
+        self._canvas_widget.bind(
+            "<Configure>", self._on_chart_canvas_configure, add="+")
         # fill="x" only: never expand — expanding is what squeezed
         # the controls and FPS row off the bottom of the window.
         self._canvas_widget.pack(fill="x", padx=16, pady=6)
         self._update_scroll_region()
         # Redraw any history already collected for these charts.
         self._redraw_charts()
+
+    def _on_chart_canvas_configure(self, _event: object) -> None:
+        """Canvas resized: the cached background is stale.
+
+        The figure is re-rendered on the next _redraw_charts.
+        A repaint is queued on idle — in the same idle batch as
+        matplotlib's own resize draw — so the chart is repainted
+        with its data before the screen refreshes and no
+        empty-axes frame is ever shown. At most one repaint is
+        queued, however many Configure events a resize drag
+        fires. (A 100 ms debounce was tried instead: it saved
+        one full draw during the startup layout flurry, but left
+        the charts visibly empty for that 100 ms after every
+        resize, so it was reverted.)
+        """
+        self._chart_bg = None
+        self._chart_bg_size = None
+        if self._chart_redraw_pending:
+            return
+        self._chart_redraw_pending = True
+        try:
+            self.root.after_idle(self._redraw_charts_idle)
+        except Exception:
+            self._chart_redraw_pending = False
+
+    def _redraw_charts_idle(self) -> None:
+        """Idle-queued repaint after a resize (see above)."""
+        self._chart_redraw_pending = False
+        try:
+            self._redraw_charts()
+        except Exception:
+            pass
 
     def _build_controls(self) -> None:
         # Pinned to the bottom of the window (see _build_ui): these
@@ -746,6 +1170,24 @@ class RavenMonitorApp:
                   bg=PANEL, fg=TEXT, relief="flat", padx=14, pady=6,
                   activebackground=PANEL_HOVER,
                   activeforeground=TEXT).pack(side="left")
+        # Gaming sessions: hand-start one on any platform (this is
+        # how Linux gets session summaries, since it has no FPS
+        # tracking), and open the history of finished sessions.
+        self._session_btn = tk.Button(
+            bar, text="Start session", command=self._toggle_session,
+            bg=PANEL, fg=TEXT, relief="flat", padx=14, pady=6,
+            activebackground=PANEL_HOVER, activeforeground=TEXT)
+        self._session_btn.pack(side="left", padx=8)
+        tk.Button(bar, text="Sessions",
+                  command=self._show_session_history,
+                  bg=PANEL, fg=TEXT, relief="flat", padx=14, pady=6,
+                  activebackground=PANEL_HOVER,
+                  activeforeground=TEXT).pack(side="left")
+        tk.Button(bar, text="Settings",
+                  command=self._show_settings,
+                  bg=PANEL, fg=TEXT, relief="flat", padx=14, pady=6,
+                  activebackground=PANEL_HOVER,
+                  activeforeground=TEXT).pack(side="left", padx=8)
         tk.Checkbutton(bar, text="Log to CSV", variable=self.logging_enabled,
                        command=self._toggle_logging, bg=BG, fg=TEXT,
                        selectcolor=PANEL, activebackground=BG).pack(
@@ -776,6 +1218,10 @@ class RavenMonitorApp:
                                    relief="flat", insertbackground=TEXT)
         self._fps_entry.pack(side="left", padx=(4, 6))
         tk.Button(fps_bar, text="Detect", command=self._on_fps_detect,
+                  bg=PANEL, fg=TEXT, relief="flat", padx=10, pady=4,
+                  activebackground=PANEL_HOVER,
+                  activeforeground=TEXT).pack(side="left", padx=2)
+        tk.Button(fps_bar, text="Browse...", command=self._on_fps_browse,
                   bg=PANEL, fg=TEXT, relief="flat", padx=10, pady=4,
                   activebackground=PANEL_HOVER,
                   activeforeground=TEXT).pack(side="left", padx=2)
@@ -812,12 +1258,80 @@ class RavenMonitorApp:
             self._fps_status_var.set(
                 "FPS: could not detect a foreground process — type one")
 
+    def _on_fps_browse(self) -> None:
+        """Pick a game .exe in a file dialog; set the target field.
+
+        Only the file's base name is used, since PresentMon matches
+        by process name — the folder the game lives in does not
+        matter. The user then clicks "Start FPS tracking" as usual.
+        """
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title="Choose a game executable",
+            filetypes=[("Windows executables", "*.exe"),
+                       ("All files", "*.*")],
+        )
+        if not path:
+            return
+        name = exe_name_from_path(path)
+        if name:
+            self.fps_target_var.set(name)
+            self._fps_status_var.set(
+                f"FPS: selected {name} — click Start FPS tracking")
+
+    def _maybe_prompt_running_game(self) -> None:
+        """Once, shortly after launch: offer to track a running game.
+
+        Windows only, and only when PresentMon is available, nothing
+        is already being tracked, and the user has not already typed
+        a target. "No" dismisses it for the rest of this app run —
+        it is never asked again until the app is restarted. "Yes"
+        goes through the exact same path as the "Start FPS tracking"
+        button, so the session starts too and its summary appears
+        when the game closes.
+        """
+        if self._game_prompt_asked:
+            return
+        self._game_prompt_asked = True
+        try:
+            if not self.root.winfo_exists():
+                return
+        except Exception:
+            return
+        if not self._settings.get("game_prompt_enabled", True):
+            return
+        if not FPS_SUPPORTED or self.fps_tracker is None:
+            return
+        if self.fps_tracker.running or not presentmon_available():
+            return
+        if self.fps_target_var.get().strip():
+            return
+        game = detect_running_game()
+        if not game:
+            return
+        try:
+            track = messagebox.askyesno(
+                "Game detected",
+                f"{game} is running — track it for this session?",
+                parent=self.root,
+            )
+        except Exception:
+            return
+        if not track:
+            self._fps_status_var.set(
+                "FPS: not tracking — type a name, use Detect or Browse")
+            return
+        self.fps_target_var.set(game)
+        self._toggle_fps_tracking()
+
     def _toggle_fps_tracking(self) -> None:
         """Start or stop PresentMon capture for the target process."""
         if self.fps_tracker is not None and self.fps_tracker.running:
             self.fps_tracker.stop()
             self._fps_btn.configure(text="Start FPS tracking")
             self._fps_status_var.set("FPS: stopped")
+            # Ending tracking ends the session (and shows its summary).
+            self._end_session()
             return
         target = self.fps_target_var.get().strip() or None
         if self.fps_tracker is None:
@@ -826,8 +1340,332 @@ class RavenMonitorApp:
         if self.fps_tracker.start(target):
             self._fps_btn.configure(text="Stop FPS tracking")
             self._fps_status_var.set(self.fps_tracker.status_message)
+            # A session starts with tracking, so the summary covers
+            # exactly the tracked game.
+            self._start_session(self.fps_tracker.target)
         else:
             self._fps_status_var.set(self.fps_tracker.status_message)
+
+    # -- gaming sessions ---------------------------------------------------
+    # A session starts automatically with FPS tracking on Windows,
+    # or by hand with "Start session" on any platform (that is how
+    # Linux gets session summaries, since it has no FPS tracking).
+    # Ending one saves it to sessions.json and shows the summary
+    # popup with the upgrade advisor's recommendations.
+
+    def _start_session(self, process_name: str | None = None) -> None:
+        """Begin recording a session (no-op if one is already running).
+
+        No-op when session recording is off in Settings — then
+        there is nothing to record, and no summary can appear.
+        """
+        if not self._settings.get("record_sessions", True):
+            return
+        if self._session_recorder is not None:
+            # Already recording (e.g. hand-started, then FPS
+            # tracking began): keep the session, just note the game.
+            if not self._session_recorder.process_name and process_name:
+                self._session_recorder.process_name = process_name
+            return
+        self._session_recorder = SessionRecorder(process_name=process_name)
+        if self._session_btn is not None:
+            self._session_btn.configure(text="End session")
+
+    def _end_session(self, show_popup: bool = True) -> SessionSummary | None:
+        """Finish the running session, save it, show its summary."""
+        recorder = self._session_recorder
+        self._session_recorder = None
+        if self._session_btn is not None:
+            self._session_btn.configure(text="Start session")
+        if recorder is None:
+            return None
+        fps_stats = None
+        if self.fps_tracker is not None:
+            try:
+                fps_stats = self.fps_tracker.stats()
+            except Exception:
+                fps_stats = None
+        summary = recorder.finish(fps_stats)
+        self._session_store.save(summary)
+        # Temperature alerts that fired during this session, for
+        # the summary popup and the share card.
+        alert_count = sum(
+            1 for fired_at, _s, _t, _th in self._alert_events
+            if summary.started_at <= fired_at <= summary.ended_at)
+        if show_popup and self._settings.get(
+                "show_session_summary", True):
+            self._show_session_summary(summary, alert_count=alert_count)
+        return summary
+
+    def _toggle_session(self) -> None:
+        """Start session button: start one, or end the running one."""
+        if self._session_recorder is not None:
+            self._end_session()
+        else:
+            self._start_session()
+
+    def _show_session_summary(self, summary: SessionSummary,
+                              alert_count: int = 0) -> None:
+        """Session summary popup: stats, then advisor recommendations."""
+        window = tk.Toplevel(self.root)
+        window.title("Session summary")
+        window.configure(bg=BG)
+        window.geometry("540x640")
+        window.transient(self.root)
+        tk.Label(window, text="Session summary", font=TITLE_FONT,
+                 bg=BG, fg=TEXT).pack(anchor="w", padx=16, pady=(14, 0))
+        tk.Label(
+            window,
+            text=(f"{summary.title}  •  {summary.started_label}  •  "
+                  f"{format_duration(summary.duration_seconds)}"),
+            font=SUBTITLE_FONT, bg=BG, fg=MUTED).pack(
+                anchor="w", padx=16, pady=(0, 8))
+
+        # Stats grid. FPS rows are Windows-only: on Linux the FPS
+        # fields are always empty, so the rows are omitted rather
+        # than shown as N/A. On Windows with no frames captured
+        # they show N/A, like the live cards.
+        stats = tk.Frame(window, bg=BG)
+        stats.pack(fill="x", padx=16, pady=4)
+        stats.columnconfigure(1, weight=1)
+        rows: list[tuple[str, str]] = []
+        if FPS_SUPPORTED:
+            rows += [
+                ("Average FPS", fmt_fps(summary.avg_fps)),
+                ("1% Low FPS", fmt_fps(summary.low_1pct_fps)),
+                ("Avg frame time", fmt_frame_ms(summary.avg_frame_time_ms)),
+            ]
+        rows += [
+            ("Avg GPU temp", fmt_temp(summary.avg_gpu_temp_c)),
+            ("Peak GPU temp", fmt_temp(summary.peak_gpu_temp_c)),
+            ("Avg CPU temp", fmt_temp(summary.avg_cpu_temp_c)),
+            ("Peak CPU temp", fmt_temp(summary.peak_cpu_temp_c)),
+            ("Avg GPU usage", fmt_percent(summary.avg_gpu_util_percent)),
+            ("Avg CPU usage", fmt_percent(summary.avg_cpu_util_percent)),
+            ("Peak RAM usage", fmt_percent(summary.peak_ram_percent)),
+        ]
+        if alert_count:
+            rows.append(("Temp alerts",
+                         f"{alert_count} during this session"))
+        for i, (label, value) in enumerate(rows):
+            tk.Label(stats, text=label, font=("Segoe UI", 9, "bold"),
+                     bg=BG, fg=MUTED, width=16, anchor="w").grid(
+                         row=i, column=0, sticky="w", padx=4, pady=2)
+            tk.Label(stats, text=value, font=CARD_FONT,
+                     bg=BG, fg=TEXT, anchor="w").grid(
+                         row=i, column=1, sticky="w", padx=4, pady=2)
+
+        # Recommendations from the advisor. A session under a minute
+        # is too short to judge; a longer one with no flags gets a
+        # clean bill of health instead of an empty panel.
+        rec_frame = tk.LabelFrame(window, text="What stood out",
+                                  bg=PANEL, fg=MUTED, bd=1, relief="solid",
+                                  highlightbackground=PANEL_BORDER,
+                                  padx=10, pady=8)
+        rec_frame.pack(fill="both", expand=True, padx=16, pady=8)
+        if not self._settings.get("advisor_enabled", True):
+            tk.Label(rec_frame,
+                     text="Recommendations are turned off in Settings.",
+                     font=CARD_FONT, bg=PANEL, fg=MUTED,
+                     wraplength=460, justify="left").pack(
+                         anchor="w", padx=4, pady=4)
+        elif too_short_for_advice(summary):
+            tk.Label(rec_frame,
+                     text="Session was under a minute — too short for "
+                          "recommendations. Play a little longer and "
+                          "they'll appear here.",
+                     font=CARD_FONT, bg=PANEL, fg=MUTED,
+                     wraplength=460, justify="left").pack(
+                         anchor="w", padx=4, pady=4)
+        else:
+            recommendations = analyse_session(summary)
+            if not recommendations:
+                tk.Label(rec_frame,
+                         text="Nothing stood out — no sustained problems "
+                              "this session.",
+                         font=CARD_FONT, bg=PANEL, fg=GREEN,
+                         wraplength=460, justify="left").pack(
+                             anchor="w", padx=4, pady=4)
+            for rec in recommendations:
+                tk.Label(rec_frame, text=rec.title,
+                         font=("Segoe UI", 10, "bold"), bg=PANEL,
+                         fg=AMBER, anchor="w", justify="left").pack(
+                             anchor="w", padx=4, pady=(6, 0))
+                tk.Label(rec_frame, text=rec.text,
+                         font=CARD_FONT, bg=PANEL, fg=TEXT,
+                         wraplength=460, justify="left",
+                         anchor="w").pack(
+                             anchor="w", padx=4, pady=(0, 2))
+
+        buttons = tk.Frame(window, bg=BG)
+        buttons.pack(fill="x", padx=16, pady=(0, 14))
+        tk.Button(buttons, text="Share",
+                  command=lambda: self._share_summary(
+                      window, summary, alert_count),
+                  bg=PANEL, fg=TEXT, relief="flat",
+                  padx=16, pady=6, activebackground=PANEL_HOVER,
+                  activeforeground=TEXT).pack(side="left")
+        tk.Button(buttons, text="Close", command=window.destroy,
+                  bg=ACCENT, fg="#ffffff", relief="flat",
+                  padx=16, pady=6, activebackground=ACCENT_SKY,
+                  activeforeground="#ffffff").pack(side="right")
+
+    def _show_session_history(self) -> None:
+        """Past sessions window: view, share, or compare sessions.
+
+        Select one session to view or share it; select exactly two
+        to compare them side by side.
+        """
+        sessions = self._session_store.load()
+        window = tk.Toplevel(self.root)
+        window.title("Past sessions")
+        window.configure(bg=BG)
+        window.geometry("560x420")
+        window.transient(self.root)
+        tk.Label(window, text="Past sessions", font=TITLE_FONT,
+                 bg=BG, fg=TEXT).pack(anchor="w", padx=16, pady=(14, 4))
+        if not sessions:
+            tk.Label(window,
+                     text="No finished sessions yet — start one with "
+                          "“Start session”, or track a game on Windows.",
+                     font=CARD_FONT, bg=BG, fg=MUTED, wraplength=500,
+                     justify="left").pack(anchor="w", padx=16, pady=8)
+        else:
+            newest_first = list(reversed(sessions))
+            listbox = tk.Listbox(window, bg=PANEL, fg=TEXT, relief="flat",
+                                 highlightthickness=0, font=CARD_FONT,
+                                 selectmode="extended")
+            listbox.pack(fill="both", expand=True, padx=16, pady=8)
+            for summary in newest_first:
+                line = (f"{summary.started_label}  •  {summary.title}  •  "
+                        f"{format_duration(summary.duration_seconds)}")
+                if summary.has_fps and summary.avg_fps is not None:
+                    line += f"  •  {summary.avg_fps:.0f} FPS avg"
+                listbox.insert("end", line)
+
+            def _selected() -> list:
+                return [newest_first[i]
+                        for i in listbox.curselection()]
+
+            def _view_selected(_event: object = None) -> None:
+                chosen = _selected()
+                if len(chosen) == 1:
+                    self._show_session_summary(chosen[0])
+
+            def _share_selected() -> None:
+                chosen = _selected()
+                if len(chosen) == 1:
+                    self._share_summary(window, chosen[0])
+
+            def _compare_selected() -> None:
+                chosen = _selected()
+                if len(chosen) == 2:
+                    older, newer = sorted(
+                        chosen, key=lambda s: s.started_at)
+                    self._show_session_compare(older, newer)
+
+            listbox.bind("<Double-Button-1>", _view_selected)
+            buttons = tk.Frame(window, bg=BG)
+            buttons.pack(fill="x", padx=16, pady=(0, 12))
+            view_btn = tk.Button(buttons, text="View session",
+                                 command=_view_selected,
+                                 bg=ACCENT, fg="#ffffff", relief="flat",
+                                 padx=14, pady=6,
+                                 activebackground=ACCENT_SKY,
+                                 activeforeground="#ffffff")
+            view_btn.pack(side="left", padx=(0, 6))
+            share_btn = tk.Button(buttons, text="Share",
+                                  command=_share_selected,
+                                  bg=PANEL, fg=TEXT, relief="flat",
+                                  padx=14, pady=6,
+                                  activebackground=PANEL_HOVER,
+                                  activeforeground=TEXT)
+            share_btn.pack(side="left", padx=6)
+            compare_btn = tk.Button(buttons, text="Compare",
+                                    command=_compare_selected,
+                                    bg=PANEL, fg=TEXT, relief="flat",
+                                    padx=14, pady=6,
+                                    activebackground=PANEL_HOVER,
+                                    activeforeground=TEXT)
+            compare_btn.pack(side="left", padx=6)
+
+            def _on_select(_event: object = None) -> None:
+                count = len(_selected())
+                state_one = "normal" if count == 1 else "disabled"
+                view_btn.configure(state=state_one)
+                share_btn.configure(state=state_one)
+                compare_btn.configure(
+                    state="normal" if count == 2 else "disabled")
+
+            listbox.bind("<<ListboxSelect>>", _on_select)
+            _on_select()
+        tk.Button(window, text="Close", command=window.destroy,
+                  bg=PANEL, fg=TEXT, relief="flat", padx=14, pady=6,
+                  activebackground=PANEL_HOVER,
+                  activeforeground=TEXT).pack(side="right", padx=16,
+                                              pady=(0, 12))
+
+    def _show_session_compare(self, older: SessionSummary,
+                              newer: SessionSummary) -> None:
+        """Two sessions side by side, differences highlighted."""
+        rows = compare_sessions(older, newer)
+        window = tk.Toplevel(self.root)
+        window.title("Compare sessions")
+        window.configure(bg=BG)
+        window.geometry("680x560")
+        window.transient(self.root)
+        tk.Label(window, text="Compare sessions", font=TITLE_FONT,
+                 bg=BG, fg=TEXT).pack(anchor="w", padx=16, pady=(14, 2))
+        tk.Label(window,
+                 text=(f"A (older): {older.title}  •  "
+                       f"{older.started_label}  •  "
+                       f"{format_duration(older.duration_seconds)}\n"
+                       f"B (newer): {newer.title}  •  "
+                       f"{newer.started_label}  •  "
+                       f"{format_duration(newer.duration_seconds)}"),
+                 font=SUBTITLE_FONT, bg=BG, fg=MUTED,
+                 justify="left").pack(anchor="w", padx=16, pady=(0, 8))
+
+        table = tk.Frame(window, bg=BG)
+        table.pack(fill="both", expand=True, padx=16)
+        table.columnconfigure(0, weight=2)
+        table.columnconfigure(1, weight=2)
+        table.columnconfigure(2, weight=2)
+        table.columnconfigure(3, weight=2)
+        headers = ["Metric", "A (older)", "B (newer)", "Difference"]
+        for col, text in enumerate(headers):
+            tk.Label(table, text=text, font=("Segoe UI", 9, "bold"),
+                     bg=BG, fg=MUTED, anchor="w").grid(
+                         row=0, column=col, sticky="w", padx=6, pady=2)
+        verdict_colours = {
+            "better": GREEN, "worse": RED, "same": MUTED,
+            "neutral": TEXT, "missing": AMBER,
+        }
+        for i, row in enumerate(rows, start=1):
+            tk.Label(table, text=row.label, font=CARD_FONT,
+                     bg=BG, fg=TEXT, anchor="w").grid(
+                         row=i, column=0, sticky="w", padx=6, pady=2)
+            tk.Label(table, text=row.a_text, font=CARD_FONT,
+                     bg=BG, fg=TEXT, anchor="w").grid(
+                         row=i, column=1, sticky="w", padx=6, pady=2)
+            tk.Label(table, text=row.b_text, font=CARD_FONT,
+                     bg=BG, fg=TEXT, anchor="w").grid(
+                         row=i, column=2, sticky="w", padx=6, pady=2)
+            tk.Label(table, text=row.delta_text,
+                     font=("Segoe UI", 10, "bold"), bg=BG,
+                     fg=verdict_colours.get(row.verdict, TEXT),
+                     anchor="w").grid(
+                         row=i, column=3, sticky="w", padx=6, pady=2)
+        tk.Label(window,
+                 text="Green is better for the newer session, red is "
+                      "worse — for temperatures and frame times, lower "
+                      "is better.",
+                 font=SUBTITLE_FONT, bg=BG, fg=MUTED, wraplength=640,
+                 justify="left").pack(anchor="w", padx=16, pady=(8, 0))
+        tk.Button(window, text="Close", command=window.destroy,
+                  bg=ACCENT, fg="#ffffff", relief="flat",
+                  padx=16, pady=6, activebackground=ACCENT_SKY,
+                  activeforeground="#ffffff").pack(pady=(8, 14))
 
     # -- controls ----------------------------------------------------------
 
@@ -884,6 +1722,19 @@ class RavenMonitorApp:
                 self._update_cards(sample)
                 self._append_history(sample)
                 self._redraw_charts()
+                # A running session records every tick.
+                if self._session_recorder is not None:
+                    self._session_recorder.add_sample(sample)
+                # Temperature alerts: sustained heat only, never a
+                # one-second spike (see alerts.py for the timing).
+                if self._settings.get("alerts_enabled", True):
+                    for event in self._alerts.update(
+                            sample.gpu_temp_c, sample.cpu_temp_c,
+                            sample.timestamp):
+                        self._alert_events.append(
+                            (event.fired_at, event.sensor,
+                             event.temp_c, event.threshold_c))
+                        self._show_alert_banner(event)
                 if self._log_fh:
                     write_log_row(self._log_fh, sample)
             # Keep the FPS button/status honest if PresentMon stopped
@@ -895,38 +1746,54 @@ class RavenMonitorApp:
                     self._fps_btn.configure(text="Start FPS tracking")
                     self._fps_status_var.set(
                         self.fps_tracker.status_message)
+                    # The game exiting ends the session — and shows
+                    # its summary — just like stopping tracking.
+                    self._end_session()
         self._after_id = self.root.after(
             self.interval_s.get() * 1000, self._tick)
 
     def _update_cards(self, s) -> None:
+        # Only set a label when its text actually changed: setting
+        # a StringVar re-renders its label even for identical
+        # text, and most values (disk / network at idle, RAM,
+        # temperatures between ticks) repeat for several ticks.
+        # The uptime label changes every second, so it is set
+        # unconditionally below.
         setv = self._card_vars.__getitem__
-        setv("cpu").set(fmt_percent(s.cpu_percent))
-        setv("cpu_temp").set(fmt_temp(s.cpu_temp_c))
-        setv("cpu_clock").set(fmt_mhz(s.cpu_freq_mhz))
+        last = self._card_last
+
+        def _set(key: str, text: str) -> None:
+            if last.get(key) != text:
+                last[key] = text
+                setv(key).set(text)
+
+        _set("cpu", fmt_percent(s.cpu_percent))
+        _set("cpu_temp", fmt_temp(s.cpu_temp_c))
+        _set("cpu_clock", fmt_mhz(s.cpu_freq_mhz))
         ram = (f"{s.ram_used_gb:.2f} / {s.ram_total_gb:.1f} GB "
                f"({s.ram_percent:.0f} %)" if s.ram_percent is not None else "N/A")
-        setv("ram").set(ram)
-        setv("gpu").set(fmt_percent(s.gpu_util_percent))
-        setv("gpu_temp").set(fmt_temp(s.gpu_temp_c))
+        _set("ram", ram)
+        _set("gpu", fmt_percent(s.gpu_util_percent))
+        _set("gpu_temp", fmt_temp(s.gpu_temp_c))
         if s.gpu_mem_used_mb is not None and s.gpu_mem_total_mb is not None:
-            setv("gpu_vram").set(
-                f"{s.gpu_mem_used_mb / 1024:.2f} / "
-                f"{s.gpu_mem_total_mb / 1024:.1f} GB")
+            _set("gpu_vram",
+                 f"{s.gpu_mem_used_mb / 1024:.2f} / "
+                 f"{s.gpu_mem_total_mb / 1024:.1f} GB")
         else:
-            setv("gpu_vram").set("N/A")
-        setv("gpu_clock").set(fmt_mhz(s.gpu_clock_mhz))
-        setv("gpu_power").set(fmt_watts(s.gpu_power_w))
-        setv("gpu_fan").set(
-            f"{s.gpu_fan_percent:.0f} %" if s.gpu_fan_percent is not None else "N/A")
-        setv("disk").set(f"{fmt_rate(s.disk_read_bps)} / {fmt_rate(s.disk_write_bps)}")
-        setv("net").set(f"{fmt_rate(s.net_down_bps)} / {fmt_rate(s.net_up_bps)}")
+            _set("gpu_vram", "N/A")
+        _set("gpu_clock", fmt_mhz(s.gpu_clock_mhz))
+        _set("gpu_power", fmt_watts(s.gpu_power_w))
+        _set("gpu_fan",
+             f"{s.gpu_fan_percent:.0f} %" if s.gpu_fan_percent is not None else "N/A")
+        _set("disk", f"{fmt_rate(s.disk_read_bps)} / {fmt_rate(s.disk_write_bps)}")
+        _set("net", f"{fmt_rate(s.net_down_bps)} / {fmt_rate(s.net_up_bps)}")
         # FPS cards exist on Windows only; on Linux these keys are
         # absent from _card_vars, so the guard keeps this a no-op.
         if "fps_now" in self._card_vars:
-            setv("fps_now").set(fmt_fps(s.fps_current))
-            setv("fps_avg").set(fmt_fps(s.fps_avg))
-            setv("fps_low").set(fmt_fps(s.fps_1pct_low))
-            setv("fps_frame").set(fmt_frame_ms(s.frame_time_ms))
+            _set("fps_now", fmt_fps(s.fps_current))
+            _set("fps_avg", fmt_fps(s.fps_avg))
+            _set("fps_low", fmt_fps(s.fps_1pct_low))
+            _set("fps_frame", fmt_frame_ms(s.frame_time_ms))
         self._uptime_var.set(f"Uptime: {fmt_uptime(s.uptime_seconds)}")
 
     def _append_history(self, s) -> None:
@@ -953,39 +1820,59 @@ class RavenMonitorApp:
                     q.popleft()
 
     def _redraw_charts(self) -> None:
+        """Repaint the charts for the latest history.
+
+        Fast path — blitting: a full figure draw re-renders every
+        axis, grid line and tick label (~130-160 ms here), most of
+        which never changes between ticks. Instead the background
+        (axes, grid, labels) is rendered once and cached; each tick
+        only repaints the lines and gradient fills on top of it
+        (~15 ms). The picture is the same — the background pixels
+        are literally the same render — up to sub-pixel
+        antialiasing on the line/fill edges.
+
+        The background is only valid while the axis limits and the
+        figure size are unchanged, so limits are "sticky": they are
+        re-applied only when they move by more than a small
+        tolerance (half a second on the time axis, 5% on a value
+        axis). Anything else — a rebuild, a resize, a real limit
+        change, or a failed blit — takes the full-draw path, which
+        is exactly what the app did before: render everything,
+        then capture a fresh background.
+        """
         # Nothing to draw when all charts are hidden, or before any
         # samples have arrived (e.g. right after a rebuild).
         if not self.times or not self._visible_chart_keys:
             return
         if getattr(self, "canvas", None) is None:
             return
-        now = self.times[-1]
         # x is seconds since the oldest point in the 60 s window.
         x = [t - self.times[0] for t in self.times]
-        chart_by_key = {c[0]: c for c in CHARTS}
+        x_max = max(HISTORY_SECONDS, x[-1] if x else HISTORY_SECONDS)
+
+        # Update every visible chart's line and fills, and work out
+        # the limits each one wants. The fills are rebuilt each tick
+        # (they follow the line) and marked animated, so a full
+        # draw never paints them into the background.
+        full_draw = self._chart_bg is None
+        if self._chart_bg_size is not None:
+            width, height = self.fig.bbox.width, self.fig.bbox.height
+            if (width, height) != self._chart_bg_size:
+                full_draw = True
         for key in self._visible_chart_keys:
-            _k, _title, _unit, colour, ymax = chart_by_key[key]
+            _title, _unit, colour, ymax = _CHART_BY_KEY[key]
             if key not in self.lines:
                 continue
+            line = self.lines[key]
+            ax = line.axes
             # Skip missing values so gaps stay gaps instead of fake zeroes.
             points = [(xi, yi) for xi, yi in zip(x, self.history[key])
                       if yi is not None]
-            line = self.lines[key]
-            ax = line.axes
             # Remove the previous gradient-style fill before drawing a
             # fresh one, so fills never stack up over time.
             for fill in self.fills[key]:
                 fill.remove()
             self.fills[key] = []
-            if points:
-                xs, ys = zip(*points)
-                line.set_data(xs, ys)
-                # The FPS axis ceiling is a display scale, not a
-                # target: rescale it if the PC runs faster than it.
-                if key == "fps_current":
-                    ax.set_ylim(0, max(ymax, max(ys) * 1.1))
-                else:
-                    ax.set_ylim(0, ymax)
             if points:
                 xs, ys = zip(*points)
                 line.set_data(xs, ys)
@@ -1000,12 +1887,109 @@ class RavenMonitorApp:
                     ax.fill_between(xs, ys, [y * 0.55 for y in ys],
                                     color=colour, alpha=0.12, linewidth=0),
                 ]
+                for fill in self.fills[key]:
+                    fill.set_animated(True)
             else:
                 line.set_data([], [])
-            ax.set_xlim(0, max(HISTORY_SECONDS, x[-1] if x else HISTORY_SECONDS))
-        self.canvas.draw_idle()
+            # Desired limits, exactly as before: the FPS ceiling is
+            # a display scale, not a target — rescale it if the PC
+            # runs faster than it. With no points the y-limits are
+            # left exactly as they are (as before: no set_ylim call
+            # happens for an empty chart); the x-limits still
+            # follow the shared 60 s window.
+            applied = self._chart_limits.get(key)
+            if applied is None:
+                full_draw = True
+                self._chart_limits[key] = (
+                    0, x_max, 0,
+                    max(ymax, max(ys) * 1.1)
+                    if points and key == "fps_current" else ymax)
+            else:
+                _ax0, applied_xmax, _ay0, applied_ymax = applied
+                x_changed = (
+                    x_max > applied_xmax + _XLIM_EXTEND_TOLERANCE_S
+                    or x_max < applied_xmax - _XLIM_SHRINK_TOLERANCE_S)
+                y_changed = False
+                y_max = applied_ymax
+                if points:
+                    y_max = (max(ymax, max(ys) * 1.1)
+                             if key == "fps_current" else ymax)
+                    y_changed = (abs(y_max - applied_ymax)
+                                 > max(_YLIM_MIN_TOLERANCE,
+                                       _YLIM_REL_TOLERANCE
+                                       * applied_ymax))
+                if x_changed or y_changed:
+                    full_draw = True
+                    self._chart_limits[key] = (0, x_max, 0, y_max)
+        if full_draw:
+            for key in self._visible_chart_keys:
+                if key not in self.lines:
+                    continue
+                _x0, xmax, _y0, ymax = self._chart_limits[key]
+                ax = self.lines[key].axes
+                ax.set_xlim(_x0, xmax)
+                ax.set_ylim(_y0, ymax)
+            self.canvas.draw()
+            self._chart_bg = self.canvas.copy_from_bbox(self.fig.bbox)
+            self._chart_bg_size = (self.fig.bbox.width,
+                                   self.fig.bbox.height)
+        # Paint the data on top of the background (freshly rendered
+        # above, or restored from the cache) and push it to the
+        # screen. Fills first, then the line — the same z-order a
+        # full draw uses.
+        try:
+            self.canvas.restore_region(self._chart_bg)
+            for key in self._visible_chart_keys:
+                if key not in self.lines:
+                    continue
+                ax = self.lines[key].axes
+                for fill in self.fills[key]:
+                    ax.draw_artist(fill)
+                ax.draw_artist(self.lines[key])
+            self.canvas.blit(self.fig.bbox)
+        except Exception:
+            # Blitting failed (exotic — e.g. the canvas went away
+            # mid-tick): fall back to the old full draw, which
+            # re-renders everything and is always correct.
+            self._chart_bg = None
+            self.canvas.draw()
+
+    def _restore_from_tray(self) -> None:
+        """Tray menu "Show": bring the window back."""
+        try:
+            self.root.deiconify()
+            self.root.lift()
+        except Exception:
+            pass
+
+    def _quit_from_tray(self) -> None:
+        """Tray menu "Quit": exit properly, not just hide again."""
+        self._really_quitting = True
+        self.on_close()
 
     def on_close(self) -> None:
+        # Minimise to tray (when enabled and the tray is actually
+        # available): closing the window hides it and leaves the
+        # tray icon running, so monitoring continues. If the tray
+        # cannot be created, fall back to a normal minimise to the
+        # taskbar instead of quitting out from under the user.
+        if (not self._really_quitting
+                and not self._tray_failed
+                and self._settings.get("tray_enabled", False)
+                and tray_available()):
+            if self._tray.start():
+                self.root.withdraw()
+                self._tray.notify_once(
+                    "Raven Monitor",
+                    "Still running in the tray — right-click the "
+                    "icon to show Raven Monitor or quit.")
+                return
+            self._tray_failed = True
+            self.root.iconify()
+            self._status_var.set(
+                "Tray unavailable — minimised to the taskbar instead; "
+                "closing again will quit")
+            return
         # Cancel the pending tick so it cannot fire after the
         # window (and its widgets) have been destroyed.
         if self._after_id is not None:
@@ -1014,9 +1998,17 @@ class RavenMonitorApp:
             except Exception:
                 pass
             self._after_id = None
+        self._tray.stop()
         if self.fps_tracker is not None:
             try:
                 self.fps_tracker.stop()
+            except Exception:
+                pass
+        # A session still running when the app closes is finished
+        # and saved to history, without a popup on the way out.
+        if self._session_recorder is not None:
+            try:
+                self._end_session(show_popup=False)
             except Exception:
                 pass
         if self._log_fh:

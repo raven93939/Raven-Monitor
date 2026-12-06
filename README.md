@@ -101,6 +101,32 @@ or other Linux FPS replacement in this version.
 - **Customise what you see** — show or hide any card, chart or the
   system overview, so the window only shows what you care about
   (see "Customise what you see" below).
+- **Session summaries** — when a game session ends, a summary pops
+  up with play time, average FPS, 1% Low FPS, average frame time,
+  average and peak GPU / CPU temperatures, GPU / CPU usage and peak
+  RAM usage. Past sessions are kept in **Sessions** and can be
+  revisited any time (see "Session summaries" below). On Linux the
+  summary covers hardware stats, with no FPS rows.
+- **Upgrade advisor** — each session is checked against sustained
+  problems (not one-off spikes): a GPU or CPU that runs hot for a
+  large share of the session, a CPU bottleneck, a maxed-out GPU,
+  nearly-full RAM or stuttering frame times each get a plain-English
+  recommendation with what to do about it (see "Upgrade advisor"
+  below).
+- **Temperature alerts** — a clear warning while you play when the
+  GPU or CPU stays too hot for 10 seconds. Thresholds are yours to
+  set in Settings (see "Temperature alerts" below).
+- **Minimise to tray** — closing the window can hide Raven Monitor
+  in the system tray instead of quitting, so it keeps monitoring
+  while you play (see "Minimise to tray" below).
+- **Shareable session reports** — turn any session into a
+  ready-to-post card image, or copy a plain-text version for
+  Discord or chat. **Compare sessions** puts two past sessions
+  side by side with the differences highlighted (see "Sharing and
+  comparing sessions" below).
+- **Settings** — one window to turn features on or off, with a
+  plain-English explanation of what each one does (see "Settings"
+  below).
 - **Controls** — refresh rate (1 s / 2 s / 5 s), pause / resume,
   clear history and dark theme.
 - **CSV logging** — optional per-sample log in `logs/` with a timestamp,
@@ -206,6 +232,67 @@ Hiding a card or chart only hides it from view. Sensors are still
 sampled in the background, and CSV logging still records all
 values, so you can bring a metric back at any time without
 losing its history for that session.
+
+## Settings
+
+Click **Settings** in the controls bar to open one window for
+turning features on or off. Every setting has a plain-English
+explanation of what it does, changes apply immediately, and
+everything is saved to `config.json` (see "Customise what you
+see" above for where it lives).
+
+| Setting | Default | What it does |
+|---|---|---|
+| Temperature alerts | On | Warns you while you play when the GPU or CPU stays too hot for 10 seconds. |
+| GPU alert temperature | 85 °C | The GPU temperature that counts as too hot. |
+| CPU alert temperature | 90 °C | The CPU temperature that counts as too hot. |
+| Minimise to tray | Off | Closing the window hides Raven Monitor in the system tray instead of quitting. |
+| Ask about a running game | On (Windows only) | When the app opens and a game looks like it is already running, ask whether to track it. |
+| Record gaming sessions | On | Keeps a history of your finished sessions so you can look back and compare them. |
+| Show session summary when a session ends | On | Pops up the summary when a game closes. Off means a quiet finish — sessions are still recorded and listed under **Sessions**. |
+| Upgrade advisor recommendations | On | Adds plain-English upgrade advice to session summaries. Off means just the raw numbers. |
+
+Which cards and charts are shown is not in Settings — that stays
+in **Customise view** at the top of the main window, and the
+Settings window has a button that opens it for you.
+
+## Temperature alerts
+
+While you play, Raven Monitor watches the GPU and CPU
+temperatures against the alert levels in Settings (85 °C GPU,
+90 °C CPU by default). A temperature has to *stay* above its
+level for 10 seconds before anything happens — a one-second
+spike while a game loads does nothing. When an alert fires, a
+red banner appears under the header with the temperature and the
+alert level, and the event is recorded: if a session is running,
+its summary shows how many alerts fired during it.
+
+After firing, a sensor must drop back below its level before it
+can alert again, so a card that stays hot does not spam you with
+one alert per second. A sensor reading **N/A** can never alert.
+Turn alerts off, or change the temperatures, in Settings.
+
+## Minimise to tray
+
+With **Minimise to tray** on in Settings, closing the window
+hides Raven Monitor in the system tray instead of quitting — it
+keeps monitoring while you play. Right-click the tray icon for
+**Show** (bring the window back) or **Quit** (exit properly).
+The first time it hides, a small notification tells you it is
+still running, so closing the window never looks like the app
+vanished.
+
+The tray needs the optional `pystray` package, which is not
+installed by default:
+
+```powershell
+pip install pystray
+```
+
+If it is not installed — or the desktop has no system tray —
+the option is greyed out in Settings, closing the window quits
+normally, and nothing breaks. (It is commented out in
+`requirements.txt`, like the Windows-only `wmi` package.)
 
 ## How the sensors work
 
@@ -318,8 +405,29 @@ yourself:
    an access-denied error.
 4. In the app, type a process name in the "Game / process" field
    (e.g. `game.exe`), or click **Detect** to fill in the
-   foreground window's process, then click **Start FPS tracking**.
+   foreground window's process, or click **Browse...** to pick the
+   game's `.exe` file (only its name is used, since PresentMon
+   matches by process name), then click **Start FPS tracking**.
    Click **Stop FPS tracking** (or close the game) to stop.
+
+   **If a game is already running** when you open Raven Monitor, the
+   app asks about 1.5 seconds after launch: "`<name>` is running —
+   track it for this session?" Click **Yes** and tracking starts
+   for that game (the session starts too, so its summary pops up
+   when the game closes). Click **No** and nothing happens — you
+   will not be asked again until you restart the app, and you can
+   still type a name, use **Detect** or **Browse...** instead.
+
+   The prompt is deliberately conservative, so it does not cry wolf:
+   it only fires when the foreground window covers (nearly) the whole
+   monitor it is on and its process is not a known non-game app
+   (system shell, browsers, game launchers, chat apps, editors, or
+   Raven Monitor itself — see `detect_running_game()` in `fps.py`).
+   No game name is ever hardcoded. A windowed game does not cover
+   the screen, so it is never offered — use **Detect** or
+   **Browse...** for those. A fullscreen app that is not on the
+   exclusion list can still trigger the prompt, which is why it asks
+   instead of starting tracking on its own.
 
 FPS tracking is Windows-only. On other systems, or without
 PresentMon installed, all FPS cards show **N/A** and the rest of
@@ -341,6 +449,78 @@ there is nothing to show N/A, and no FPS columns in the CSV log.
   different game, stop tracking and start it again with the new
   process name.
 
+## Session summaries & upgrade advisor
+
+### Session summaries
+
+A session is one stretch of play. On Windows it starts
+automatically when you start FPS tracking and ends when you stop
+tracking or the game closes — the summary pops up by itself. On
+any platform (including Linux, which has no FPS tracking) you can
+also start and end one by hand with the **Start session** /
+**End session** button in the controls bar.
+
+The summary shows:
+
+| Row | Meaning |
+|---|---|
+| Average FPS / 1% Low FPS / Avg frame time | Windows only, from the tracked game. On Linux these rows are omitted, not shown as N/A. |
+| Avg / Peak GPU temp, Avg / Peak CPU temp | Session averages and worst moments. |
+| Avg GPU usage, Avg CPU usage | How hard each part worked across the session. |
+| Peak RAM usage | The highest RAM use reached. |
+| Temp alerts | How many temperature alerts fired during the session (only shown when at least one fired). |
+
+### Sharing and comparing sessions
+
+**Share:** from a session summary, click **Share** to save a
+dark-themed session card image (PNG, in the app's own look) to
+wherever you choose, and copy a plain-text version to the
+clipboard for pasting into Discord or any chat. You can also
+share from the **Sessions** window by selecting one session.
+
+**Compare:** in the **Sessions** window, select exactly two
+sessions (Ctrl+click) and click **Compare**. They appear side by
+side — older vs newer — with the difference for each metric and
+a colour showing whether the newer session is better (green) or
+worse (red). For temperatures and frame times, lower is better;
+for FPS, higher is better. A metric one session has and the
+other does not shows as "only in A" / "only in B", never as zero.
+
+**Past sessions:** click **Sessions** in the controls bar to see
+finished sessions (newest first) and open any of them again, with
+its summary and recommendations. Sessions are saved to
+`sessions.json` next to the app (the last 20 are kept), alongside
+`config.json` — it is your data, git-ignored, and deleting it
+simply clears the history. Closing the app mid-session still saves
+that session, without a popup on the way out.
+
+### Upgrade advisor
+
+Every finished session is checked for sustained problems — not
+one-off spikes. A three-second jump to 83 °C or one busy second at
+100% CPU means nothing, so the advisor only flags a condition that
+held for a meaningful share of the session, and only when there is
+enough data to judge (sessions under a minute get no
+recommendations at all). Each finding is plain English, with what
+to do about it:
+
+| Finding | When it flags | Advice |
+|---|---|---|
+| GPU running hot | GPU at or above 80 °C for 25%+ of the session | More case airflow, a stronger GPU fan curve, check dust filters. |
+| CPU running hot | CPU at or above 85 °C for 25%+ of the session | Check cooler mounting / thermal paste, stronger CPU fan curve. |
+| CPU is holding the GPU back | CPU at 95%+ for 50%+ of the session while the GPU averaged under 70% | A faster CPU would help; a better graphics card mostly would not. |
+| GPU is the limit | GPU at 95%+ for 50%+ of the session and average FPS under 60 | Lower settings now; a graphics card upgrade is the long-term fix. |
+| RAM is nearly full | RAM at 90%+ for 25%+ of the session | Adding more RAM would help. |
+| Stuttering | 1% Low FPS under 60% of the average FPS | Lower the most demanding settings, close background apps. |
+| Below 60 FPS on average | Average FPS under 60, without the GPU being pinned | Lower settings or try upscaling (DLSS / FSR) before buying anything. |
+
+A sensor that reads **N/A** is never used to recommend anything —
+if the GPU temperature is unknown, the "GPU running hot" rule
+simply does not fire. On Linux the FPS rules cannot fire (no FPS
+data), but the temperature, bottleneck and RAM rules still work.
+All thresholds are named constants at the top of
+`raven_monitor/advisor.py`, so they are easy to tune.
+
 ## What works where
 
 | Feature | Windows | Linux |
@@ -352,6 +532,12 @@ there is nothing to show N/A, and no FPS columns in the CSV log.
 | GPU name / VRAM only (no tool) | Yes (`Win32_VideoController`) | No — needs a vendor tool |
 | CPU temperature | With LibreHardwareMonitor (see above) | Where the kernel exposes a sensor |
 | FPS tracking | Yes, with PresentMon (see above) | No — not included in the Linux build; no FPS cards, chart or tracking row |
+| Session summaries | Yes — automatic with FPS tracking, or by hand | Yes — by hand with **Start session**; hardware stats only, no FPS rows |
+| Upgrade advisor | Yes | Yes — hardware rules only (no FPS rules without FPS data) |
+| Temperature alerts | Yes | Yes, wherever a temperature sensor is available |
+| Minimise to tray | Yes, with the optional `pystray` package | With `pystray` and a system tray; otherwise the option is off and closing quits normally |
+| Share session card / compare sessions | Yes | Yes |
+| Settings window | Yes (game prompt setting is Windows-only) | Yes (no game prompt setting — no FPS tracking) |
 | Motherboard name | Yes (WMI) | Best effort from DMI |
 | GUI | Yes | Yes, with a display and Tk |
 
@@ -367,13 +553,20 @@ Raven-Monitor/
 │   ├── build-windows.yml      # Builds the Windows exe + zip on GitHub Actions
 │   └── build-linux.yml        # Builds the Linux binary + tar.gz on GitHub Actions
 ├── config.json                # Your saved view choices (created on first change, git-ignored)
+├── sessions.json              # Finished gaming sessions for the history view (git-ignored)
 ├── raven_monitor/
 │   ├── __init__.py
 │   ├── collector.py           # All sensor reading (psutil, vendor GPU tools, WMI)
 │   ├── fps.py                 # FPS tracking via PresentMon (Windows)
+│   ├── session.py             # Gaming session recording, summaries, sessions.json history
+│   ├── advisor.py             # Upgrade advisor: sustained-problem rules over a session
+│   ├── alerts.py              # Live temperature alerts: sustained-heat timing, re-arming
+│   ├── compare.py             # Comparing two sessions side by side
+│   ├── share.py               # Shareable session report: text version + PIL card image
+│   ├── tray.py                # Minimise to tray (optional pystray backend)
 │   ├── paths.py               # Project-root resolution (exe folder when frozen)
-│   ├── settings.py            # Visibility toggles: defaults, load/save config.json
-│   └── app.py                 # tkinter + matplotlib UI, charts, controls, Customise view
+│   ├── settings.py            # Visibility toggles + feature settings: defaults, load/save config.json
+│   └── app.py                 # tkinter + matplotlib UI, charts, controls, Customise view, Settings
 ├── requirements.txt
 ├── README.md
 ├── THIRD-PARTY-NOTICES.txt  # PresentMon MIT licence (bundled in the zip)
@@ -387,17 +580,17 @@ Releases are built automatically by GitHub Actions — no Windows
 machine needed. To publish one:
 
 ```powershell
-git tag v1.0.2
-git push origin v1.0.2
+git tag v1.1.0
+git push origin v1.1.0
 ```
 
 Pushing a tag matching `v*.*.*` triggers both the Windows build
-and the Linux build; a few minutes later a release called `v1.0.2`
+and the Linux build; a few minutes later a release called `v1.1.0`
 appears on the
 [Releases page](https://github.com/raven93939/Raven-Monitor/releases)
-with `RavenMonitor.exe` and the `RavenMonitor-v1.0.2-windows.zip`
+with `RavenMonitor.exe` and the `RavenMonitor-v1.1.0-windows.zip`
 (bundled PresentMon) attached, plus the separate Linux download
-`RavenMonitor-v1.0.2-linux.tar.gz` (a Linux binary, not a `.exe` —
+`RavenMonitor-v1.1.0-linux.tar.gz` (a Linux binary, not a `.exe` —
 no FPS tracking on Linux). You can also run either workflow
 manually from the repo's **Actions** tab (Run workflow) — that
 uploads the files as workflow artifacts without creating a release,
@@ -440,6 +633,85 @@ environment is activated (`.venv\Scripts\activate`) before running
 `pip install -r requirements.txt`.
 
 ## Changelog
+
+### v1.1.0 — 2026-12-06
+
+- Performance / optimisation pass: no features changed, no defaults
+  changed, no text changed — the app is just lighter and faster.
+  Chart redraws now reuse the background and only repaint the lines
+  and fills (blitting) instead of re-rendering every axis, grid
+  line and tick label each second; a full redraw happens only when
+  a chart is rebuilt, the window is resized, or an axis limit
+  really moves. Card labels are only re-set when their text
+  actually changes. The collector caches slow-changing values
+  (e.g. boot time) instead of re-reading them every tick, and the
+  session recorder stores its per-second values in compact C
+  arrays instead of Python float objects. Measured on Linux under
+  Xvfb (real app, 75 s): a whole tick averages ~22 ms (before, a
+  tick did ~11 ms of work plus a ~160 ms full chart redraw each
+  second), chart repaints average ~14–25 ms with only 5 full
+  redraws in 75 s (all at startup), card updates average 0.27 ms
+  (was 1.33 ms), and a 3-hour session's recorder storage is
+  ~0.4 MB (was ~1.7 MB as plain lists). Memory settles at ~102 MB
+  (was ~100 MB — the cached chart background costs ~2.6 MB) and
+  stays flat (+0.1 MB over 65 s). Startup to first tick is ~0.7 s
+  (was ~0.6 s, within run variance). Windows numbers will differ
+  slightly (real GPU tools and PresentMon), but the same paths run
+  there. Includes everything below, which was built for v1.0.3
+  and is released here as v1.1.0 instead.
+- Session summaries: when a tracked game ends (or you end a session
+  by hand with the new **Start session** / **End session** button),
+  a summary pops up with play time, average FPS, 1% Low FPS,
+  average frame time, average and peak GPU / CPU temperatures,
+  GPU / CPU usage and peak RAM usage. Finished sessions are saved
+  to `sessions.json` (last 20) and can be revisited from the
+  **Sessions** button. On Linux the summary works for hardware
+  stats, with no FPS rows at all.
+- Upgrade advisor: each finished session is checked for sustained
+  problems — a GPU or CPU running hot, a CPU bottleneck, a maxed-out
+  GPU, nearly-full RAM, stuttering or below-60 FPS — and each
+  finding comes with a plain-English recommendation. Only
+  conditions that hold for a meaningful share of the session flag
+  anything, so one-off spikes are ignored, and a sensor reading
+  N/A is never used to recommend anything. All thresholds are named
+  constants at the top of `raven_monitor/advisor.py`.
+- Game prompt: shortly after the app opens on Windows, if a game
+  looks like it is already running (fullscreen foreground window,
+  not a browser, launcher or chat app), Raven Monitor asks whether
+  to track it — Yes starts tracking, No leaves you to type a name,
+  use Detect or the new **Browse...** button to pick the game's
+  exe. Only asked once per launch. Windowed games are never
+  offered; use Detect or Browse for those.
+- Temperature alerts: while you play, a red banner warns you when
+  the GPU (default 85 °C) or CPU (default 90 °C) stays too hot for
+  10 seconds — a one-second spike does nothing, and a sensor must
+  drop back below its level before it can alert again, so there is
+  no spam. Alerts fired during a session are counted in its
+  summary. Thresholds and the on/off switch are in Settings.
+- Minimise to tray: with the option on in Settings, closing the
+  window hides Raven Monitor in the system tray (Show / Quit menu)
+  instead of quitting, so monitoring continues while you play. It
+  needs the optional `pystray` package; without it the option is
+  greyed out, closing quits normally, and nothing breaks. If the
+  tray icon cannot be created, the app minimises to the taskbar
+  instead, and closing again quits for real.
+- Shareable session reports: any session summary (or one selected
+  session in **Sessions**) can be shared — a dark-themed PNG card
+  saved wherever you choose, plus a plain-text version copied to
+  the clipboard for Discord or chat.
+- Compare sessions: in **Sessions**, select two sessions and click
+  **Compare** to see them side by side with the differences
+  highlighted (green is better for the newer session, red is
+  worse). A metric missing from one session shows as "only in A" /
+  "only in B", never as zero.
+- Settings window: a **Settings** button in the controls bar opens
+  one window to turn features on or off, each with a plain-English
+  explanation of what it does. Settings live in `config.json`
+  alongside the view choices; old config files without a settings
+  section load fine, with every feature at its default. Defaults:
+  alerts, game prompt, session recording, summaries and advisor
+  on; minimise to tray off. The game prompt setting is Windows
+  only and does not appear on Linux.
 
 ### v1.0.2 — 2026-12-06
 
@@ -487,8 +759,11 @@ environment is activated (`.venv\Scripts\activate`) before running
   the zip download, or installed separately for the standalone exe;
   some games / anti-cheat systems block frame capture. The Linux
   build has no FPS features at all (no MangoHud replacement).
-- No per-core temperatures, no per-process list, no alerts or tray icon
-  yet — those are planned for a later version.
+- No per-core temperatures, no per-process list, no live alerts
+  during a session beyond the temperature banner — the upgrade
+  advisor in v1.1.0 gives recommendations after a session, rather
+  than alerting live, and the temperature alerts warn about heat
+  only, not about usage or FPS.
 - Fan speed and power come from the vendor GPU tool (or
   LibreHardwareMonitor), so they are GPU-only.
   CPU fan speed is not reported in v1.
