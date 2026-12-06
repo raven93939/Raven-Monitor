@@ -167,6 +167,23 @@ def main():
         psutil.sensors_temperatures = lambda: {}
         check("no sensors at all means no per-core temps",
               collector._cpu_temps_linux() == (None, ()))
+        # A sensor entry whose reading is missing (current None)
+        # used to crash float(None) — taking the whole tick down
+        # with it, so the app showed "Sensor error" forever and
+        # never updated. Missing readings are skipped instead.
+        psutil.sensors_temperatures = lambda: {
+            "coretemp": [Temp("Core 0", None),
+                         Temp("Package id 0", None)]}
+        check("a None sensor reading reads as missing, not a crash",
+              collector._cpu_temps_linux() == (None, ()))
+        check("a None sensor reading never crashes get_cpu_temp",
+              collector.get_cpu_temp() is None)
+        psutil.sensors_temperatures = lambda: {
+            "coretemp": [Temp("Core 0", None),
+                         Temp("Core 1", 57.0),
+                         Temp("Package id 0", 60.0)]}
+        check("a readable core still reads when its neighbour is None",
+              collector._cpu_temps_linux() == (60.0, (57.0,)))
     finally:
         psutil.sensors_temperatures = original_temps
 

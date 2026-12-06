@@ -984,7 +984,10 @@ def _cpu_temps_linux() -> tuple[float | None, tuple[float, ...]]:
     them — Intel "coretemp" reports "Core 0", "Core 1", …; AMD
     "k10temp" reports only a package (Tctl/Tdie) reading, so the
     per-core tuple is empty on AMD. Empty tuple means "no
-    per-core sensor", never a guessed value.
+    per-core sensor", never a guessed value. An entry whose
+    current reading is missing (None) is skipped, never
+    float(None)'d — a sensor that cannot be read must read as
+    missing, not crash the tick.
     """
     try:
         temps = psutil.sensors_temperatures()
@@ -999,10 +1002,11 @@ def _cpu_temps_linux() -> tuple[float | None, tuple[float, ...]]:
         if entries:
             for entry in entries:
                 if "package" in entry.label.lower() or "tctl" in entry.label.lower():
-                    package = float(entry.current)
-                    break
+                    package = _safe_temp(entry.current)
+                    if package is not None:
+                        break
             if package is None:
-                package = float(entries[0].current)
+                package = _safe_temp(entries[0].current)
             break
     if package is None:
         # Fall back to any sensor whose label mentions CPU / package / core.
@@ -1010,16 +1014,33 @@ def _cpu_temps_linux() -> tuple[float | None, tuple[float, ...]]:
             for entry in entries:
                 label = entry.label.lower()
                 if "cpu" in label or "package" in label or "core" in label:
-                    package = float(entry.current)
-                    break
+                    package = _safe_temp(entry.current)
+                    if package is not None:
+                        break
             if package is not None:
                 break
     core_temps: dict[int, float] = {}
     for entry in temps.get("coretemp", []):
         match = re.match(r"Core (\d+)", entry.label)
-        if match:
-            core_temps[int(match.group(1))] = float(entry.current)
+        value = _safe_temp(entry.current)
+        if match and value is not None:
+            core_temps[int(match.group(1))] = value
     return package, tuple(core_temps[i] for i in sorted(core_temps))
+
+
+def _safe_temp(value: object) -> float | None:
+    """A sensor reading as a float, or None when it has none.
+
+    psutil's temperature entries normally always carry a number,
+    but a sensor that cannot be read reports None — float(None)
+    would raise and take the whole tick down with it.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
 
 
 def _cpu_temp_linux() -> float | None:
@@ -1073,7 +1094,9 @@ def get_cpu_temp() -> float | None:
             temps = psutil.sensors_temperatures()
             for entries in temps.values():
                 if entries:
-                    return float(entries[0].current)
+                    value = _safe_temp(entries[0].current)
+                    if value is not None:
+                        return value
         except (AttributeError, NotImplementedError):
             pass
         return None

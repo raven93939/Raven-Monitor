@@ -189,6 +189,24 @@ def main():
           "What stood out" not in share_text(
               summary(duration_seconds=30.0), []))
 
+    # -- a corrupt stored session never crashes compare / share ---------
+    # from_dict used to pass wrong-typed values straight through,
+    # so a hand-edited sessions.json crashed compare (int("sixty"))
+    # and share_text (started_label). Coerced values keep both
+    # working — the worst a bad file does is compare as empty.
+    corrupt = SessionSummary.from_dict({
+        "process_name": "game.exe", "started_at": "not-a-timestamp",
+        "duration_seconds": "sixty", "avg_fps": "fast",
+        "avg_gpu_temp_c": "hot", "stutter_count": "five",
+        "frames_total": "lots",
+    })
+    rows = compare_sessions(corrupt, summary())
+    check("corrupt session compares without crashing",
+          len(rows) == 14)
+    text = share_text(corrupt)
+    check("corrupt session shares as text without crashing",
+          "Session summary" in text and "game.exe" in text)
+
     # -- share card image ---------------------------------------------------
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "card.png")

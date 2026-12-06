@@ -302,6 +302,31 @@ def main():
         check("unknown chart window falls back to 60s",
               chart_window_seconds("a week") == 60)
 
+    # -- the 0.1% Low card is toggleable on Windows (v1.3.2) ------------
+    # FPS_CARD_KEYS listed fps_low01, and app.py builds the card,
+    # but CARD_ITEMS never included it — so on Windows the card
+    # had no Customise-view checkbox and could never be hidden.
+    # The toggle lists are built at import time, so reload the
+    # module with platform.system() faked to Windows, then put
+    # it back (this process is Linux; the reload is restored).
+    import importlib
+    import platform
+    import raven_monitor.settings as _settings_module
+    _real_system = platform.system
+    try:
+        platform.system = lambda: "Windows"
+        _win_settings = importlib.reload(_settings_module)
+        check("Windows: 0.1% Low FPS card is in CARD_KEYS",
+              "fps_low01" in _win_settings.CARD_KEYS)
+        check("Windows: 0.1% Low FPS card is toggleable (in ALL_KEYS)",
+              "fps_low01" in _win_settings.ALL_KEYS)
+        check("Windows: every FPS card key is toggleable",
+              all(key in _win_settings.CARD_KEYS
+                  for key in _win_settings.FPS_CARD_KEYS))
+    finally:
+        platform.system = _real_system
+        importlib.reload(_settings_module)
+
     print(f"\n{PASSED} checks passed, 0 failed.")
 
 

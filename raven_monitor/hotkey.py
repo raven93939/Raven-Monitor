@@ -163,10 +163,22 @@ class HotkeyManager:
         self.registered = False
 
     def stop(self) -> None:
-        """Unregister the hotkey (no-op if never started)."""
+        """Unregister the hotkey (no-op if never started).
+
+        Waits (briefly) for the listener thread to unregister
+        the key before returning, so a start() straight after a
+        stop() — e.g. changing the shortcut in Settings — can
+        never fail with "already used by another program" just
+        because the old thread had not run yet. Never called
+        from the listener thread itself, so the join cannot
+        deadlock; the timeout keeps a stuck thread from hanging
+        the UI.
+        """
         if not self.registered:
             return
-        # The listener thread notices within ~50 ms and
-        # unregisters the key itself.
         self._stop_event.set()
         self.registered = False
+        thread = self._thread
+        self._thread = None
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=1.0)

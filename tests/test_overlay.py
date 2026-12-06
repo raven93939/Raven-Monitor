@@ -217,6 +217,65 @@ def main():
         check("stop() on a never-started manager is a no-op",
               manager.stop() is None)
 
+    # -- stop() waits for the listener thread (v1.3.2) --------------------
+    # stop() used to return at once while the listener thread was
+    # still unregistering the key, so a start() straight after —
+    # e.g. changing the shortcut in Settings — could fail with
+    # "already used by another program". stop() now joins the
+    # thread (with a timeout, and never from the thread itself).
+    import threading
+    _manager = HotkeyManager(DEFAULT_HOTKEY, lambda: None)
+    _seen: list[bool] = []
+
+    def _fake_listener():
+        _manager._stop_event.wait(timeout=5)
+        _seen.append(True)
+
+    _thread = threading.Thread(target=_fake_listener)
+    _manager._thread = _thread
+    _manager.registered = True
+    _thread.start()
+    _manager.stop()
+    check("stop() waits for the listener thread to finish",
+          not _thread.is_alive() and _seen == [True])
+    check("stop() clears the thread reference",
+          _manager._thread is None)
+    check("stop() is a no-op once stopped",
+          _manager.stop() is None)
+
+    # -- overlay geometry is validated on load (v1.3.2) -------------------
+    # A hand-edited config with a garbage geometry used to make
+    # the overlay fail to open at all (Tk rejects the geometry
+    # string). Bad geometries now fall back to the default; a
+    # valid size on a second monitor (large offset) is kept.
+    _boxes = [{"metric": "gpu_temp", "x": 0, "y": 0}]
+    check("garbage geometry falls back to the default",
+          OverlayLayout.from_dict(
+              {"boxes": _boxes, "geometry": "garbage"},
+              True).geometry == DEFAULT_GEOMETRY)
+    check("a 1x1 geometry falls back to the default",
+          OverlayLayout.from_dict(
+              {"boxes": _boxes, "geometry": "1x1+0+0"},
+              True).geometry == DEFAULT_GEOMETRY)
+    check("an absurdly large geometry falls back to the default",
+          OverlayLayout.from_dict(
+              {"boxes": _boxes, "geometry": "5000x3000+0+0"},
+              True).geometry == DEFAULT_GEOMETRY)
+    check("a non-string geometry falls back to the default",
+          OverlayLayout.from_dict(
+              {"boxes": _boxes, "geometry": 42},
+              True).geometry == DEFAULT_GEOMETRY)
+    check("a valid geometry on a second monitor is kept",
+          OverlayLayout.from_dict(
+              {"boxes": _boxes, "geometry": "800x600+2000+100"},
+              True).geometry == "800x600+2000+100")
+    check("a geometry without a position is kept",
+          OverlayLayout.from_dict(
+              {"boxes": _boxes, "geometry": "800x600"},
+              True).geometry == "800x600")
+    check("a directly constructed bad geometry falls back too",
+          OverlayLayout(geometry="nope").geometry == DEFAULT_GEOMETRY)
+
     print(f"\n{PASSED} checks passed, 0 failed.")
 
 

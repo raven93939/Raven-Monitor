@@ -30,11 +30,12 @@ Rules:
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 from array import array
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 
 from .paths import project_root
@@ -156,8 +157,11 @@ class SessionSummary:
         """Local start time for display, e.g. "2026-12-06 14:32"."""
         if not self.started_at:
             return "—"
-        return datetime.fromtimestamp(self.started_at).strftime(
-            "%Y-%m-%d %H:%M")
+        try:
+            return datetime.fromtimestamp(self.started_at).strftime(
+                "%Y-%m-%d %H:%M")
+        except (OverflowError, OSError, ValueError):
+            return "—"
 
     @property
     def title(self) -> str:
@@ -205,18 +209,77 @@ class SessionSummary:
 
     @classmethod
     def from_dict(cls, data: dict) -> "SessionSummary":
-        """Rebuild a summary from a stored dict; bad data -> empty one."""
+        """Rebuild a summary from a stored dict; bad data -> empty one.
+
+        Every field is coerced to its type (or its default) first,
+        so a hand-edited or half-written sessions.json can never
+        crash the Sessions window, compare or share with a
+        wrong-typed value — the worst a bad file does is show an
+        empty session. Non-finite numbers (NaN / inf, which
+        Python's json will happily read) are treated as missing.
+        """
         if not isinstance(data, dict):
             return cls()
+        name = data.get("process_name")
         known = {
-            key: data[key]
-            for key in cls.__dataclass_fields__
-            if key in data
+            "process_name": (
+                name.strip() if isinstance(name, str) and name.strip()
+                else None),
         }
+        # Timestamps and duration must be real numbers (0.0 when
+        # missing or unusable); the metrics below may be None.
+        for key in ("started_at", "ended_at", "duration_seconds"):
+            known[key] = _as_float(data.get(key), 0.0)
+        # Metrics: a number, or None when missing / unusable.
+        for key in ("avg_fps", "low_1pct_fps", "low_01pct_fps",
+                    "avg_frame_time_ms", "frame_time_median_ms",
+                    "frame_time_p95_ms", "frame_time_p99_ms",
+                    "stutter_rate", "avg_gpu_temp_c", "peak_gpu_temp_c",
+                    "avg_cpu_temp_c", "peak_cpu_temp_c",
+                    "avg_gpu_util_percent", "avg_cpu_util_percent",
+                    "peak_ram_percent"):
+            known[key] = _as_float(data.get(key))
+        # Shares are fractions of the session: clamp them to 0..1.
+        for key in ("gpu_temp_hot_share", "cpu_temp_hot_share",
+                    "cpu_pinned_share", "gpu_pinned_share",
+                    "ram_high_share"):
+            known[key] = max(0.0, min(1.0, _as_float(data.get(key), 0.0)))
+        # Counts are whole numbers, 0 when missing / unusable.
+        for key in ("sample_count", "frames_total", "stutter_count",
+                    "gpu_temp_samples", "cpu_temp_samples",
+                    "cpu_util_samples", "gpu_util_samples",
+                    "ram_samples"):
+            known[key] = _as_int(data.get(key), 0)
         try:
             return cls(**known)
         except TypeError:
             return cls()
+
+
+def _as_float(value: object, default: float | None = None) -> float | None:
+    """A value as a finite float, or ``default`` when it is not one.
+
+    Booleans are not numbers here (True is 1 in Python, but a
+    "True" temperature is a corrupt file, not a reading).
+    """
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+    return number if math.isfinite(number) else default
+
+
+def _as_int(value: object, default: int = 0) -> int:
+    """A value as a whole number, or ``default`` when it is not one."""
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        number = int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+    return number
 
 
 class SessionRecorder:

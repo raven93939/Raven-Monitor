@@ -63,6 +63,7 @@ CARD_ITEMS: list[tuple[str, str]] = [
     ("fps_now", "FPS now"),
     ("fps_avg", "Average FPS"),
     ("fps_low", "1% Low FPS"),
+    ("fps_low01", "0.1% Low FPS"),
     ("fps_frame", "Frame time"),
 ]
 

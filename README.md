@@ -889,6 +889,53 @@ environment is activated (`.venv\Scripts\activate`) before running
 
 ## Changelog
 
+### v1.3.2 — 2026-12-06
+
+- **Fixed dialog windows cutting off their buttons:** Settings,
+  the session summary, Compare sessions, Sensor details, Alert
+  rules and the rule editor are all fixed-size windows, and when
+  their content was taller than the window — Settings on its
+  own, a session summary with three or more upgrade
+  recommendations, Sensor details on a 16-core CPU, Alert rules
+  with seven or more rules, the rule editor with four
+  conditions — the buttons at the bottom were squeezed to
+  nothing and the content below the fold could not be reached at
+  all. The content now scrolls with a scrollbar and the mouse
+  wheel, and the buttons stay pinned to the bottom of the
+  window, so everything is reachable.
+- **Fixed the 0.1% Low FPS card having no Customise toggle:**
+  the card was built and shown on Windows but was missing from
+  the list of toggleable cards, so it could never be hidden from
+  Customise view. It now has a checkbox like every other card.
+- **Fixed a corrupted sessions history crashing the app:**
+  if `sessions.json` held values of the wrong type — a
+  hand-edited file, or one half-written when the app was
+  closed — opening Sessions, comparing two sessions, showing a
+  summary or sharing it could crash. Wrong-typed values are now
+  treated as missing, so the worst a bad file does is show an
+  empty session.
+- **Fixed a missing sensor reading stopping all updates:**
+  if a CPU temperature sensor reported no reading, the whole
+  update tick crashed and the app showed "Sensor error" and
+  never updated again. A missing reading is now skipped and
+  shown as N/A, like any other unreadable sensor.
+- **Fixed the overlay failing to open with a bad saved
+  position:** a hand-edited overlay geometry in `config.json`
+  (anything that was not a size and position, or a size smaller
+  than 200×120 or larger than 3840×2160) made the overlay
+  window fail to open at all. Bad geometries now fall back to
+  the default, and a valid size on a second monitor is kept.
+- **Fixed changing the overlay shortcut failing:** changing
+  the shortcut in Settings stopped the old hotkey and started
+  the new one straight away, but the old one was still being
+  unregistered in the background, so the new one could fail
+  with "already used by another program". Stopping the hotkey
+  now waits until it has fully unregistered before starting
+  the new one.
+- **Cleaned up:** removed six unused imports, and corrected a
+  stale comment that still claimed Customise-view switches leak
+  memory (that leak was fixed in v1.3.1).
+
 ### v1.3.1 — 2026-12-06
 
 - **Fixed the chart-toggle memory leak:** showing or hiding a

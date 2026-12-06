@@ -26,7 +26,6 @@ glyph, in the app's own colours. No icon file is needed.
 
 from __future__ import annotations
 
-import sys
 
 try:
     import pystray as _pystray

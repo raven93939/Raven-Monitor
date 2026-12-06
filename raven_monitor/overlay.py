@@ -24,6 +24,7 @@ FPS tracking there); only hardware boxes are offered.
 from __future__ import annotations
 
 import copy
+import re
 
 # ---------------------------------------------------------------------------
 # Metrics the overlay can show. "windows_only" metrics (FPS) are
@@ -54,6 +55,30 @@ DEFAULT_BOXES_LINUX = ("gpu_temp", "cpu_temp", "gpu", "ram")
 
 # Default window size and position (top-left of the screen).
 DEFAULT_GEOMETRY = "360x240+100+100"
+
+# A saved geometry is only trusted when it parses as WxH+X+Y
+# with a sane size: a hand-edited config with a garbage geometry
+# used to stop the overlay opening at all, and a 1x1 window is
+# no use to anyone. The position is left alone — a window on a
+# second monitor can legitimately sit at a large (or negative)
+# offset, so only the size is checked.
+_GEOMETRY_RE = re.compile(r"^(\d+)x(\d+)([+-]\d+)?([+-]\d+)?$")
+_MIN_GEOMETRY_W, _MAX_GEOMETRY_W = 200, 3840
+_MIN_GEOMETRY_H, _MAX_GEOMETRY_H = 120, 2160
+
+
+def _valid_geometry(geometry: object) -> str:
+    """A saved geometry string, or the default when it is unusable."""
+    if not isinstance(geometry, str):
+        return DEFAULT_GEOMETRY
+    match = _GEOMETRY_RE.match(geometry.strip())
+    if not match:
+        return DEFAULT_GEOMETRY
+    width, height = int(match.group(1)), int(match.group(2))
+    if not (_MIN_GEOMETRY_W <= width <= _MAX_GEOMETRY_W
+            and _MIN_GEOMETRY_H <= height <= _MAX_GEOMETRY_H):
+        return DEFAULT_GEOMETRY
+    return geometry.strip()
 
 # A box is this big; boxes are placed on a grid so a new box
 # never lands exactly on top of an existing one.
@@ -137,7 +162,7 @@ class OverlayLayout:
 
     def __init__(self, boxes=None, geometry: str = DEFAULT_GEOMETRY):
         self.boxes: list[dict] = []
-        self.geometry = geometry
+        self.geometry = _valid_geometry(geometry)
         for box in boxes or []:
             self._append_valid(box)
 
@@ -216,9 +241,7 @@ class OverlayLayout:
                 boxes.append(box)
         if not boxes:
             boxes = cls.default_boxes_for(is_windows)
-        geometry = data.get("geometry") or DEFAULT_GEOMETRY
-        if not isinstance(geometry, str):
-            geometry = DEFAULT_GEOMETRY
+        geometry = _valid_geometry(data.get("geometry"))
         return cls(boxes, geometry)
 
     @staticmethod

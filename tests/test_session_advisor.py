@@ -418,6 +418,54 @@ def test_few_valid_samples_no_rule():
           "gpu_temp" not in codes(found))
 
 
+def test_corrupt_session_dict():
+    """A sessions.json with wrong-typed values must not crash anything.
+
+    from_dict used to pass stored values straight into the
+    dataclass, so a hand-edited or half-written file with e.g.
+    "duration_seconds": "sixty" crashed started_label,
+    format_duration, the advisor, compare and share. Every field
+    is now coerced to its type (or its default), so the worst a
+    bad file does is show an empty session.
+    """
+    bad = SessionSummary.from_dict({
+        "process_name": "game.exe", "started_at": "not-a-timestamp",
+        "ended_at": "also-bad", "duration_seconds": "sixty",
+        "sample_count": "ten", "avg_fps": "fast",
+        "avg_gpu_temp_c": "hot", "peak_gpu_temp_c": None,
+        "gpu_temp_hot_share": "lots", "gpu_temp_samples": "many",
+        "stutter_count": "five", "frames_total": "lots",
+        "ram_samples": 0, "cpu_temp_samples": 0, "cpu_util_samples": 0,
+        "gpu_util_samples": 0,
+    })
+    check("corrupt started_at becomes 0.0 (label is —)",
+          bad.started_at == 0.0 and bad.started_label == "—")
+    check("corrupt duration becomes 0.0",
+          bad.duration_seconds == 0.0
+          and format_duration(bad.duration_seconds) == "0s")
+    check("corrupt metrics become None",
+          bad.avg_fps is None and bad.avg_gpu_temp_c is None)
+    check("corrupt shares become 0.0",
+          bad.gpu_temp_hot_share == 0.0)
+    check("corrupt counts become 0",
+          bad.sample_count == 0 and bad.stutter_count == 0
+          and bad.frames_total == 0)
+    check("corrupt session does not crash the advisor",
+          advisor.analyse(bad) == [])
+    check("a NaN duration is treated as missing",
+          SessionSummary.from_dict(
+              {"duration_seconds": float("nan")}).duration_seconds == 0.0)
+    check("an out-of-range timestamp shows —, not a crash",
+          SessionSummary.from_dict(
+              {"started_at": 1e20}).started_label == "—")
+    check("a numeric string still parses",
+          SessionSummary.from_dict(
+              {"duration_seconds": "600"}).duration_seconds == 600.0)
+    check("a share above 1 is clamped",
+          SessionSummary.from_dict(
+              {"gpu_temp_hot_share": 5.0}).gpu_temp_hot_share == 1.0)
+
+
 def test_history_store_round_trip():
     print("sessions.json round-trip")
     with tempfile.TemporaryDirectory() as tmp:
@@ -498,6 +546,7 @@ def main():
         test_linux_mode_no_fps,
         test_few_valid_samples_no_rule,
         test_history_store_round_trip,
+        test_corrupt_session_dict,
         test_history_caps_at_20,
     ]
     for test in tests:

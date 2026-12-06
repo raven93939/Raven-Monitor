@@ -24,7 +24,6 @@ as N/A. No MangoHud or other Linux FPS replacement is included.
 from __future__ import annotations
 
 import os
-import time
 import uuid
 from collections import deque
 
@@ -42,7 +41,6 @@ from .alerts import (
     ALERT_SENSORS,
     MAX_CONDITIONS_PER_RULE,
     AlertEngine,
-    AlertEvent,
     AlertRule,
     Condition,
     default_alert_rules,
@@ -72,7 +70,6 @@ from .settings import (
     chart_window_seconds,
     default_config_path,
     is_visible,
-    load_alert_rules,
     load_config,
     save_alert_rules,
     save_config,
@@ -634,6 +631,47 @@ class RavenMonitorApp:
             delta = -int(getattr(event, "delta", 0) / 120) or -1
         self._scroll_canvas.yview_scroll(delta, "units")
 
+    def _scrollable_area(self, window: tk.Toplevel) -> tk.Frame:
+        """Scrollable content area for a dialog window.
+
+        Returns the inner frame to pack the dialog's content
+        into. The content scrolls when it is taller than the
+        window, so a fixed-size dialog can never squeeze its
+        buttons to nothing — the buttons are packed at the
+        bottom first (the same pattern as the main window's
+        pinned bottom bars), and the content scrolls above them.
+        The mouse wheel scrolls this area and stops here, so the
+        main window behind the dialog does not scroll too.
+        """
+        canvas = tk.Canvas(window, bg=BG, highlightthickness=0, bd=0)
+        scrollbar = ttk.Scrollbar(window, orient="vertical",
+                                  command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        inner = tk.Frame(canvas, bg=BG)
+        window_id = canvas.create_window((0, 0), window=inner,
+                                         anchor="nw")
+        inner.bind("<Configure>", lambda _e: canvas.configure(
+            scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda event: canvas.itemconfigure(
+            window_id, width=event.width))
+
+        def _on_wheel(event: object) -> str:
+            if getattr(event, "num", None) == 4:
+                delta = -1
+            elif getattr(event, "num", None) == 5:
+                delta = 1
+            else:
+                delta = -int(getattr(event, "delta", 0) / 120) or -1
+            canvas.yview_scroll(delta, "units")
+            return "break"
+
+        window.bind("<MouseWheel>", _on_wheel)
+        window.bind("<Button-4>", _on_wheel)
+        window.bind("<Button-5>", _on_wheel)
+        return inner
+
     def _draw_gradient_bar(self) -> None:
         """Paint a horizontal ACCENT -> ACCENT_SKY gradient on the bar."""
         bar = self._gradient_bar
@@ -801,8 +839,19 @@ class RavenMonitorApp:
                  font=SUBTITLE_FONT, bg=BG, fg=MUTED, wraplength=600,
                  justify="left").pack(anchor="w", padx=16, pady=(0, 8))
 
-        body = tk.Frame(window, bg=BG)
-        body.pack(fill="both", expand=True, padx=16)
+        # Close is pinned to the bottom first, and the settings
+        # themselves scroll above it: the window is a fixed size
+        # but the settings list is longer than it, and the groups
+        # at the bottom (Overlay, "What you see") used to be
+        # clipped away entirely, along with the Close button.
+        tk.Button(window, text="Close", command=window.destroy,
+                  bg=ACCENT, fg="#ffffff", relief="flat",
+                  padx=16, pady=6, activebackground=ACCENT_SKY,
+                  activeforeground="#ffffff").pack(side="bottom",
+                                                  pady=(0, 14))
+        # The inner frame is already placed inside the scroll
+        # canvas by _scrollable_area — it is not packed here.
+        body = self._scrollable_area(window)
 
         widgets: dict[str, object] = {}
 
@@ -1002,10 +1051,8 @@ class RavenMonitorApp:
                   activebackground=PANEL_HOVER,
                   activeforeground=TEXT).pack(anchor="w", padx=4)
         _sync()
-        tk.Button(window, text="Close", command=window.destroy,
-                  bg=ACCENT, fg="#ffffff", relief="flat",
-                  padx=16, pady=6, activebackground=ACCENT_SKY,
-                  activeforeground="#ffffff").pack(pady=(0, 14))
+        # The Close button is pinned to the bottom above, before
+        # the scrollable body — see the top of this method.
 
     # -- alert rules ---------------------------------------------------------
     # The rule list and the rule editor (see alerts.py for the rule
@@ -1047,8 +1094,13 @@ class RavenMonitorApp:
                  font=SUBTITLE_FONT, bg=BG, fg=MUTED, wraplength=640,
                  justify="left").pack(anchor="w", padx=16, pady=(0, 8))
 
-        list_frame = tk.Frame(window, bg=BG)
-        list_frame.pack(fill="both", expand=True, padx=16)
+        # The buttons are pinned to the bottom first, and the
+        # rule list scrolls above them: with enough rules the
+        # list used to squeeze the buttons (and the list's own
+        # Edit / Delete buttons) to nothing.
+        buttons = tk.Frame(window, bg=BG)
+        buttons.pack(side="bottom", fill="x", padx=16, pady=(0, 14))
+        list_frame = self._scrollable_area(window)
 
         def _refresh() -> None:
             for child in list_frame.winfo_children():
@@ -1138,8 +1190,7 @@ class RavenMonitorApp:
             _refresh()
 
         _refresh()
-        buttons = tk.Frame(window, bg=BG)
-        buttons.pack(fill="x", padx=16, pady=(0, 14))
+        # Buttons live in the frame pinned to the bottom above.
         tk.Button(buttons, text="Add rule", command=_add,
                   bg=ACCENT, fg="#ffffff", relief="flat",
                   padx=16, pady=6, activebackground=ACCENT_SKY,
@@ -1172,13 +1223,18 @@ class RavenMonitorApp:
                  font=TITLE_FONT, bg=BG, fg=TEXT).pack(
                      anchor="w", padx=16, pady=(14, 2))
 
+        # Save / Cancel are pinned to the bottom first, and the
+        # editor body scrolls above them: with four conditions
+        # the body is taller than the window, and the buttons
+        # used to be squeezed away entirely.
+        buttons = tk.Frame(window, bg=BG)
+        buttons.pack(side="bottom", fill="x", padx=16, pady=(0, 14))
+        body = self._scrollable_area(window)
+
         sensor_labels = {key: label for key, (label, *_)
                          in ALERT_SENSORS.items()}
         label_to_key = {label: key
                         for key, label in sensor_labels.items()}
-
-        body = tk.Frame(window, bg=BG)
-        body.pack(fill="both", expand=True, padx=16)
 
         tk.Label(body, text="Rule name", bg=BG, fg=MUTED,
                  font=("Segoe UI", 9, "bold")).pack(anchor="w")
@@ -1428,8 +1484,7 @@ class RavenMonitorApp:
             on_saved()
             window.destroy()
 
-        buttons = tk.Frame(window, bg=BG)
-        buttons.pack(fill="x", padx=16, pady=(0, 14))
+        # Buttons live in the frame pinned to the bottom above.
         tk.Button(buttons, text="Save rule", command=_save,
                   bg=ACCENT, fg="#ffffff", relief="flat",
                   padx=16, pady=6, activebackground=ACCENT_SKY,
@@ -1518,11 +1573,12 @@ class RavenMonitorApp:
                 # A new window needs no new figure — only new axis
                 # limits. Clearing the cached limits and background
                 # makes the next tick re-apply them and re-render
-                # the background once (see _redraw_charts). Rebuilding
-                # the figure instead would leak ~10 MB per switch:
-                # the Tk canvas's drawn image is not freed when its
-                # widget is destroyed (a pre-existing leak on the
-                # Customise-view rebuild path, not introduced here).
+                # the background once (see _redraw_charts).
+                # Rebuilding the figure instead would also work
+                # now that _dispose_chart_canvas frees the old
+                # canvas (the leak it used to cause was fixed in
+                # v1.3.1), but there is no reason to rebuild when
+                # only the limits change.
                 self._chart_limits = {}
                 self._chart_bg = None
         if self._session_btn is not None:
@@ -1734,7 +1790,11 @@ class RavenMonitorApp:
                  font=SUBTITLE_FONT, bg=BG, fg=MUTED, wraplength=520,
                  justify="left").pack(anchor="w", padx=16, pady=(0, 8))
 
-        table = tk.Frame(window, bg=BG)
+        # The table and the per-core list scroll: a 16-core CPU
+        # has more rows than the window is tall, and the cores at
+        # the bottom used to be cut off with no way to reach them.
+        body = self._scrollable_area(window)
+        table = tk.Frame(body, bg=BG)
         table.pack(fill="x", padx=16)
         headers = ("Sensor", "Current", "Min", "Average", "Max")
         for col, text in enumerate(headers):
@@ -1764,10 +1824,10 @@ class RavenMonitorApp:
                     row=row, column=col, sticky="w", padx=6, pady=2)
             value_vars[key] = vars_row
 
-        cores_title = tk.Label(window, text="Per-core CPU", font=TITLE_FONT,
+        cores_title = tk.Label(body, text="Per-core CPU", font=TITLE_FONT,
                                bg=BG, fg=TEXT)
         cores_title.pack(anchor="w", padx=16, pady=(12, 2))
-        cores_frame = tk.Frame(window, bg=BG)
+        cores_frame = tk.Frame(body, bg=BG)
         cores_frame.pack(fill="x", padx=16)
 
         def _format_stat(fmt, stats, key, index):
@@ -1900,7 +1960,7 @@ class RavenMonitorApp:
         # Row 1: CPU. Row 2: CPU cores + RAM + GPU. Row 3: GPU
         # hotspot + VRAM + clock + power. Row 4: GPU fan + disk /
         # network. Row 5: FPS — Windows only. On Linux the FPS
-        # row is not built at all, so there are 15 cards, not 19.
+        # row is not built at all, so there are 15 cards, not 20.
         rows = [
             [("CPU usage", "cpu"), ("CPU temp", "cpu_temp"),
              ("CPU clock", "cpu_clock"), ("CPU cores", "cpu_cores")],
@@ -2598,11 +2658,20 @@ class RavenMonitorApp:
             font=SUBTITLE_FONT, bg=BG, fg=MUTED).pack(
                 anchor="w", padx=16, pady=(0, 8))
 
+        # Share / Close are pinned to the bottom first, and the
+        # stats and recommendations scroll above them: a session
+        # with three or more recommendations is taller than the
+        # window, and the buttons used to be squeezed away
+        # entirely.
+        buttons = tk.Frame(window, bg=BG)
+        buttons.pack(side="bottom", fill="x", padx=16, pady=(0, 14))
+        body = self._scrollable_area(window)
+
         # Stats grid. FPS rows are Windows-only: on Linux the FPS
         # fields are always empty, so the rows are omitted rather
         # than shown as N/A. On Windows with no frames captured
         # they show N/A, like the live cards.
-        stats = tk.Frame(window, bg=BG)
+        stats = tk.Frame(body, bg=BG)
         stats.pack(fill="x", padx=16, pady=4)
         stats.columnconfigure(1, weight=1)
         rows: list[tuple[str, str]] = []
@@ -2647,11 +2716,11 @@ class RavenMonitorApp:
         # Recommendations from the advisor. A session under a minute
         # is too short to judge; a longer one with no flags gets a
         # clean bill of health instead of an empty panel.
-        rec_frame = tk.LabelFrame(window, text="What stood out",
+        rec_frame = tk.LabelFrame(body, text="What stood out",
                                   bg=PANEL, fg=MUTED, bd=1, relief="solid",
                                   highlightbackground=PANEL_BORDER,
                                   padx=10, pady=8)
-        rec_frame.pack(fill="both", expand=True, padx=16, pady=8)
+        rec_frame.pack(fill="x", padx=16, pady=8)
         if not self._settings.get("advisor_enabled", True):
             tk.Label(rec_frame,
                      text="Recommendations are turned off in Settings.",
@@ -2686,8 +2755,7 @@ class RavenMonitorApp:
                          anchor="w").pack(
                              anchor="w", padx=4, pady=(0, 2))
 
-        buttons = tk.Frame(window, bg=BG)
-        buttons.pack(fill="x", padx=16, pady=(0, 14))
+        # Buttons live in the frame pinned to the bottom above.
         tk.Button(buttons, text="Share",
                   command=lambda: self._share_summary(
                       window, summary, alert_count),
@@ -2805,7 +2873,16 @@ class RavenMonitorApp:
         window.transient(self.root)
         tk.Label(window, text="Compare sessions", font=TITLE_FONT,
                  bg=BG, fg=TEXT).pack(anchor="w", padx=16, pady=(14, 2))
-        tk.Label(window,
+        # Close is pinned to the bottom first, and the table
+        # scrolls above it: the table is taller than the window,
+        # and the Close button used to be squeezed away entirely.
+        tk.Button(window, text="Close", command=window.destroy,
+                  bg=ACCENT, fg="#ffffff", relief="flat",
+                  padx=16, pady=6, activebackground=ACCENT_SKY,
+                  activeforeground="#ffffff").pack(side="bottom",
+                                                  pady=(8, 14))
+        body = self._scrollable_area(window)
+        tk.Label(body,
                  text=(f"A (older): {older.title}  •  "
                        f"{older.started_label}  •  "
                        f"{format_duration(older.duration_seconds)}\n"
@@ -2815,8 +2892,8 @@ class RavenMonitorApp:
                  font=SUBTITLE_FONT, bg=BG, fg=MUTED,
                  justify="left").pack(anchor="w", padx=16, pady=(0, 8))
 
-        table = tk.Frame(window, bg=BG)
-        table.pack(fill="both", expand=True, padx=16)
+        table = tk.Frame(body, bg=BG)
+        table.pack(fill="x", padx=16)
         table.columnconfigure(0, weight=2)
         table.columnconfigure(1, weight=2)
         table.columnconfigure(2, weight=2)
@@ -2845,16 +2922,14 @@ class RavenMonitorApp:
                      fg=verdict_colours.get(row.verdict, TEXT),
                      anchor="w").grid(
                          row=i, column=3, sticky="w", padx=6, pady=2)
-        tk.Label(window,
+        tk.Label(body,
                  text="Green is better for the newer session, red is "
                       "worse — for temperatures and frame times, lower "
                       "is better.",
                  font=SUBTITLE_FONT, bg=BG, fg=MUTED, wraplength=640,
                  justify="left").pack(anchor="w", padx=16, pady=(8, 0))
-        tk.Button(window, text="Close", command=window.destroy,
-                  bg=ACCENT, fg="#ffffff", relief="flat",
-                  padx=16, pady=6, activebackground=ACCENT_SKY,
-                  activeforeground="#ffffff").pack(pady=(8, 14))
+        # The Close button is pinned to the bottom above, before
+        # the scrollable table — see the top of this method.
 
     # -- controls ----------------------------------------------------------
 
