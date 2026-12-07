@@ -71,6 +71,9 @@ tracking needs PresentMon installed separately — put
 2. Extract it anywhere, then run `./RavenMonitor` from a terminal
    (or double-click it in your file manager, if your desktop
    supports that). No install, no Python, no PresentMon needed.
+   It needs a Linux system from 2024 or newer (glibc 2.39 or
+   later — Ubuntu 24.04+, Fedora 40+, Debian 13+); older
+   systems cannot run the bundled interface library.
 
 ```bash
 tar -xzf RavenMonitor-v1.4.0-linux.tar.gz
@@ -987,6 +990,17 @@ environment is activated (`.venv\Scripts\activate`) before running
 `pip install -r requirements.txt`.
 
 ## Changelog
+
+### v2.0.2 — 2026-12-07
+
+- **Linux build runs on older systems again:** the Linux
+  binary was built on the newest Ubuntu, so its bundled
+  interface library needed glibc 2.42 and the app would not
+  start on Ubuntu 24.04 or older — this affected v2.0.0 and
+  v2.0.1 as well, not just one release. The Linux build is now
+  made on Ubuntu 24.04, so it runs on systems with glibc 2.39
+  or later (Ubuntu 24.04+, Fedora 40+, Debian 13+). The
+  Windows build is unchanged.
 
 ### v2.0.1 — 2026-12-07
 

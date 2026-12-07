@@ -1,11 +1,22 @@
 name: Build Linux binary
 
 # Builds a one-file Linux binary (dist/RavenMonitor — no .exe
-# extension) on ubuntu-latest, plus a tar.gz download containing
+# extension) on Ubuntu 24.04, plus a tar.gz download containing
 # it. Triggered by pushing a version tag (v1.0.2, ...) or manually
 # from the Actions tab. A tag push also attaches the tar.gz to the
 # GitHub Release; a manual run only uploads it as a workflow
 # artifact (no release).
+#
+# The runner is pinned to ubuntu-24.04 on purpose — do NOT bump
+# it back to ubuntu-latest without thinking. The frozen binary
+# bundles the runner's Tcl/Tk, which links against the runner's
+# glibc, so the build machine sets the minimum system the binary
+# runs on. Building on the newest Ubuntu made the binary need
+# glibc 2.42 and refuse to start on Ubuntu 24.04 and older
+# (found 2026-12-07: v2.0.0 and v2.0.1 both failed there with
+# "GLIBC_2.42 not found"). Ubuntu 24.04 (glibc 2.39) keeps the
+# binary working on systems from 2024 onwards. Only move the pin
+# forward deliberately, knowing it raises that floor.
 #
 # This is a SEPARATE download from the Windows exe: the Linux
 # binary has no FPS tracking (PresentMon is Windows-only, so the
@@ -35,7 +46,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out code
         uses: actions/checkout@v4

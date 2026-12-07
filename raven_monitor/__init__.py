@@ -1,6 +1,6 @@
 """Raven Monitor — real-time PC hardware monitor."""
 
-__version__ = "2.0.1"
+__version__ = "2.0.2"
 __author__ = "John (raven93939)"
 
 from .collector import Collector, Sample, SystemInfo
