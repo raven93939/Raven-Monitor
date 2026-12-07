@@ -30,12 +30,37 @@ import uuid
 import webbrowser
 from collections import deque
 
-import matplotlib
+# matplotlib (and numpy, which it pulls in) is the app's biggest
+# single memory cost — roughly 40 MB of the ~104 MB steady state —
+# so it is imported lazily, the first time the charts are actually
+# built, instead of at startup (see _load_matplotlib /
+# _ensure_charts). Nothing at module level or in __init__ touches
+# it; the only sites that need it are _rebuild_charts (via the
+# loader below) and apply_theme, which skips its rcParams update
+# until matplotlib exists.
+_mpl = None
+_Figure = None
+_FigureCanvasTkAgg = None
 
-matplotlib.use("TkAgg")
-import matplotlib as mpl
-from matplotlib.figure import Figure
-from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+
+def _load_matplotlib():
+    """Import matplotlib on first use.
+
+    Returns (mpl, Figure, FigureCanvasTkAgg). The TkAgg backend is
+    selected before anything else touches matplotlib, exactly as
+    the old top-level import did. Importing twice is a no-op.
+    """
+    global _mpl, _Figure, _FigureCanvasTkAgg
+    if _mpl is None:
+        import matplotlib
+
+        matplotlib.use("TkAgg")
+        import matplotlib as mpl
+        from matplotlib.figure import Figure
+        from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+
+        _mpl, _Figure, _FigureCanvasTkAgg = mpl, Figure, FigureCanvasTkAgg
+    return _mpl, _Figure, _FigureCanvasTkAgg
 
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -51,6 +76,12 @@ from .alerts import (
     default_alert_rules,
 )
 from .autostart import autostart_enabled, set_autostart
+from .benchmark import (
+    BenchmarkResult,
+    BenchmarkRunner,
+    BenchmarkStore,
+    compare_results,
+)
 from .collector import Collector, lhm_diagnosis, open_log_file, write_log_row
 from .compare import compare_sessions
 from .hotkey import (
@@ -318,6 +349,14 @@ MAX_HISTORY_SAMPLES = MAX_HISTORY_SECONDS + 2
 # no more drawing time than a 1-minute one.
 MAX_CHART_POINTS = 300
 
+# Fired-alert history (see _tick / _end_session) is only ever
+# read to count the alerts inside one session. _end_session
+# prunes everything up to the session it just closed, but a
+# flapping rule with no session ever running could still grow
+# the list for the whole run — cap it as a backstop (2,000
+# events is a few hundred KB at most).
+MAX_ALERT_EVENTS = 2000
+
 # Chart lookup by key, built once: _redraw_charts used to rebuild
 # this dict from CHARTS on every 1 s tick.
 _CHART_BY_KEY = {c[0]: c[1:] for c in CHARTS}
@@ -381,15 +420,20 @@ def apply_theme(name: object) -> str:
     minimode_mod.set_theme(theme)
     share_mod.set_theme(theme)
     tray_mod.set_theme(theme)
-    mpl.rcParams.update({
-        "figure.facecolor": PANEL,
-        "axes.facecolor": PANEL,
-        "axes.edgecolor": PANEL_BORDER,
-        "axes.labelcolor": MUTED,
-        "xtick.color": MUTED,
-        "ytick.color": MUTED,
-        "text.color": TEXT,
-    })
+    # Only once matplotlib exists (lazy — see _load_matplotlib):
+    # before the charts are first built there is nothing to
+    # recolour, and _rebuild_charts re-applies these same values
+    # from the current theme when it builds the figure.
+    if _mpl is not None:
+        _mpl.rcParams.update({
+            "figure.facecolor": PANEL,
+            "axes.facecolor": PANEL,
+            "axes.edgecolor": PANEL_BORDER,
+            "axes.labelcolor": MUTED,
+            "xtick.color": MUTED,
+            "ytick.color": MUTED,
+            "text.color": TEXT,
+        })
     return resolved
 
 # Blitting (see _redraw_charts): axis limits are only re-applied
@@ -466,6 +510,16 @@ def fmt_rate(bytes_per_sec: float) -> str:
     if bytes_per_sec >= 1024:
         return f"{bytes_per_sec / 1024:.1f} KB/s"
     return f"{bytes_per_sec:.0f} B/s"
+
+
+def _fmt_score(score: int | None, throughput: float | None,
+               unit: str) -> str:
+    """A benchmark part as "1,234  (845.7 MB/s)" — or "—" if unmeasured."""
+    if score is None:
+        return "—"
+    if throughput is None:
+        return f"{score:,}"
+    return f"{score:,}  ({throughput:,.1f} {unit})"
 
 
 def fmt_uptime(seconds: float) -> str:
@@ -652,6 +706,16 @@ class RavenMonitorApp:
         self._chart_bg = None
         self._chart_bg_size: tuple[float, float] | None = None
         self._chart_limits: dict[str, tuple[float, float, float, float]] = {}
+        # True once the charts have been built (lazy — see
+        # _ensure_charts): matplotlib is only imported and the
+        # figure only created the first time the user looks at
+        # the charts, so a run that never scrolls down never
+        # pays their ~55 MB.
+        self._charts_built = False
+        # True when a tick skipped the chart repaint because the
+        # charts were not on screen (see _charts_visible): the
+        # next scroll back to them repaints immediately instead
+        # of waiting for the next tick.
         # True while a _redraw_charts is already queued on idle
         # (see _on_chart_canvas_configure): resize drags fire
         # many Configure events, and each must not queue another.
@@ -739,6 +803,24 @@ class RavenMonitorApp:
         # up. _update_pending counts checks still in flight.
         self._update_queue: queue.Queue = queue.Queue()
         self._update_pending = 0
+        # Benchmark mode (see benchmark.py): the store for past
+        # runs, the run state, and the dialog's widgets (None
+        # while the dialog is closed). The worker thread posts
+        # ("progress", ...) and ("done", ...) tuples here; the
+        # main thread applies them with _poll_benchmark — the
+        # worker never touches tkinter itself.
+        self._benchmark_store = BenchmarkStore()
+        self._benchmark_running = False
+        self._benchmark_queue: queue.Queue = queue.Queue()
+        self._benchmark_cancel: threading.Event | None = None
+        self._benchmark_window: tk.Toplevel | None = None
+        self._benchmark_result: BenchmarkResult | None = None
+        self._benchmark_previous_result: BenchmarkResult | None = None
+        self._benchmark_stage_var: tk.StringVar | None = None
+        self._benchmark_bar: ttk.Progressbar | None = None
+        self._benchmark_run_btn: ttk.Button | None = None
+        self._benchmark_cancel_btn: ttk.Button | None = None
+        self._benchmark_body: tk.Frame | None = None
         self._latest_sample = None
         # Top processes (see processes.py): the cached listing and
         # the window showing it (None while closed).
@@ -1122,6 +1204,7 @@ class RavenMonitorApp:
             ("TOOLS", [
                 ("overlay", "Overlay", "▢", self._toggle_overlay),
                 ("mini", "Mini Mode", "▬", self._toggle_mini_mode),
+                ("benchmark", "Benchmark", "▤", self._show_benchmark),
                 ("alerts", "Alerts", "⚠", self._nav_alerts),
                 ("customise", "Customise view", "✎",
                  self._nav_customise),
@@ -1361,6 +1444,7 @@ class RavenMonitorApp:
             # canvas-content coordinates.
             canvas.yview_moveto(
                 max(0.0, min(1.0, widget.winfo_y() / total)))
+            self._redraw_stale_charts()
         except tk.TclError:
             pass
 
@@ -1375,6 +1459,10 @@ class RavenMonitorApp:
 
     def _nav_charts(self) -> None:
         self._set_sidebar_active("charts")
+        # First visit builds the charts (lazy — see
+        # _ensure_charts); afterwards this is a no-op.
+        if not getattr(self, "_charts_built", False):
+            self._ensure_charts()
         target = self._canvas_widget
         if target is None:
             target = self._charts_placeholder
@@ -1587,7 +1675,7 @@ class RavenMonitorApp:
             self._right_frame, bg=BG, highlightthickness=0, bd=0)
         scrollbar = ttk.Scrollbar(
             self._right_frame, orient="vertical",
-            command=self._scroll_canvas.yview)
+            command=self._on_scrollbar)
         self._scrollbar = scrollbar
         self._scroll_canvas.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
@@ -1620,6 +1708,20 @@ class RavenMonitorApp:
         self._scroll_canvas.configure(
             scrollregion=self._scroll_canvas.bbox("all"))
 
+    def _on_scrollbar(self, *args) -> None:
+        """Scrollbar drag / click: scroll, then repaint stale charts.
+
+        The scrollbar's command used to be the canvas's yview
+        directly; wrapping it lets a drag back to the charts
+        repaint them at once (see _redraw_stale_charts) instead of
+        leaving the stale picture until the next tick.
+        """
+        try:
+            self._scroll_canvas.yview(*args)
+        except tk.TclError:
+            return
+        self._redraw_stale_charts()
+
     def _on_mousewheel(self, event: object) -> None:
         if getattr(self, "_scroll_canvas", None) is None:
             return
@@ -1630,6 +1732,7 @@ class RavenMonitorApp:
         else:
             delta = -int(getattr(event, "delta", 0) / 120) or -1
         self._scroll_canvas.yview_scroll(delta, "units")
+        self._redraw_stale_charts()
 
     def _scrollable_area(self, window: tk.Toplevel) -> tk.Frame:
         """Scrollable content area for a dialog window.
@@ -3599,26 +3702,18 @@ class RavenMonitorApp:
         self._fps_row = self._group_frames.get("fps")
 
     def _build_charts(self) -> None:
-        # Chart text in Segoe UI when it exists (Windows), so chart
-        # titles and labels match the app's typography; on systems
-        # without it (this Linux VM) matplotlib keeps its default
-        # DejaVu Sans and no "font not found" warning is raised.
-        # The check goes through tkinter's own font list instead of
-        # matplotlib's font_manager: importing font_manager costs
-        # ~0.35 s at startup, while the fonts Tk already knows are
-        # one cheap query (cached per process — _build_charts runs
-        # on every Customise-view toggle too).
-        if _has_segoe_ui(self.root):
-            mpl.rcParams["font.family"] = "Segoe UI"
-        mpl.rcParams.update({
-            "figure.facecolor": PANEL,
-            "axes.facecolor": PANEL,
-            "axes.edgecolor": PANEL_BORDER,
-            "axes.labelcolor": MUTED,
-            "xtick.color": MUTED,
-            "ytick.color": MUTED,
-            "text.color": TEXT,
-        })
+        """Create the chart area's state; the figure is built lazily.
+
+        Called from _build_ui at startup and on every theme switch.
+        It only creates the "all hidden" placeholder and resets the
+        chart state — the matplotlib import and the figure itself
+        happen in _ensure_charts, the first time the user actually
+        looks at the charts (see there for the why: ~55 MB). The
+        one exception is a theme switch after the charts were
+        already built: _rebuild_ui tore the figure down, so it is
+        rebuilt here at once, under the new theme, instead of
+        waiting for the next view.
+        """
         # Shown only when every chart is hidden, so the chart area
         # never leaves an empty blank space.
         self._charts_placeholder = tk.Label(
@@ -3632,7 +3727,66 @@ class RavenMonitorApp:
         self.fills: dict[str, list] = {}
         self.canvas = None
         self._canvas_widget = None
-        self._rebuild_charts()
+        if getattr(self, "_charts_built", False):
+            self._rebuild_charts()
+
+    def _ensure_charts(self) -> bool:
+        """Build the charts on first view; True when they are built.
+
+        This is where the memory saving lives: importing matplotlib
+        (~40 MB with numpy) and creating the figure, its axes and
+        its raster buffers (~13 MB) happen here, not at startup.
+        A run that stays on the Overview — or sits minimised in the
+        tray — never pays for charts it never shows, and a run that
+        does look at them pays exactly what it always did. History
+        keeps appending from the first tick either way, so the
+        charts draw the full window the moment they appear.
+        Returns False when there is nothing to build (every chart
+        hidden — the placeholder is shown instead) or the import
+        failed; a failed build leaves _charts_built False so the
+        next view retries.
+        """
+        if getattr(self, "_charts_built", False):
+            return True
+        if not self._visible_chart_keys:
+            if self._charts_placeholder is not None:
+                self._charts_placeholder.pack(fill="x", padx=16, pady=12)
+            self._update_scroll_region()
+            return False
+        try:
+            _load_matplotlib()
+        except Exception:
+            return False
+        self._charts_built = True
+        try:
+            self._rebuild_charts()
+        except Exception:
+            self._charts_built = False
+            return False
+        if self.canvas is None:
+            self._charts_built = False
+            return False
+        return True
+
+    def _scrolled_to_bottom(self) -> bool:
+        """True when the scroll position shows the bottom of the page.
+
+        The charts live at the bottom, so reaching the bottom is
+        the signal to build them (see _redraw_stale_charts). A
+        canvas shorter than 100 px has not been laid out yet — the
+        construction tick runs before the first paint — so it never
+        counts, or the charts would build at startup on a guess.
+        """
+        scroll = getattr(self, "_scroll_canvas", None)
+        if scroll is None:
+            return False
+        try:
+            if scroll.winfo_height() < 100:
+                return False
+            _top, bottom = scroll.yview()
+        except tk.TclError:
+            return False
+        return bottom >= 0.999
 
     def _rebuild_charts(self) -> None:
         """Rebuild the chart figure for the currently visible charts.
@@ -3642,6 +3796,42 @@ class RavenMonitorApp:
         so hiding a chart never leaves an empty cell behind.
         Existing history is kept and redrawn.
         """
+        if not getattr(self, "_charts_built", False):
+            # Not built yet (lazy — see _ensure_charts): there is
+            # no figure to rebuild, and importing matplotlib just
+            # to rebuild nothing would throw the saving away. Keep
+            # the "all hidden" placeholder in step with the visible
+            # set so it never lies about the charts.
+            if self._charts_placeholder is not None:
+                if self._visible_chart_keys:
+                    self._charts_placeholder.pack_forget()
+                else:
+                    self._charts_placeholder.pack(fill="x", padx=16, pady=12)
+            self._update_scroll_region()
+            return
+        # Chart colours follow the active theme, re-applied on
+        # every build/rebuild (theme switches and Customise-view
+        # toggles both come through here). Chart text in Segoe UI
+        # when it exists (Windows), so chart titles and labels
+        # match the app's typography; on systems without it (this
+        # Linux VM) matplotlib keeps its default DejaVu Sans and
+        # no "font not found" warning is raised. The check goes
+        # through tkinter's own font list instead of matplotlib's
+        # font_manager: importing font_manager costs ~0.35 s at
+        # startup, while the fonts Tk already knows are one cheap
+        # query (cached per process).
+        mpl = _load_matplotlib()[0]
+        if _has_segoe_ui(self.root):
+            mpl.rcParams["font.family"] = "Segoe UI"
+        mpl.rcParams.update({
+            "figure.facecolor": PANEL,
+            "axes.facecolor": PANEL,
+            "axes.edgecolor": PANEL_BORDER,
+            "axes.labelcolor": MUTED,
+            "xtick.color": MUTED,
+            "ytick.color": MUTED,
+            "text.color": TEXT,
+        })
         # Tear down the old figure/canvas first.
         old_canvas = self.canvas
         if self._canvas_widget is not None:
@@ -3696,7 +3886,7 @@ class RavenMonitorApp:
             # charts): two rows of four. A 2×3 grid would only
             # have six cells and silently drop the last charts.
             nrows, ncols, figsize = 2, 4, (12, 5.8)
-        self.fig = Figure(figsize=figsize)
+        self.fig = _Figure(figsize=figsize)
         axes = self.fig.subplots(nrows, ncols)
         # Extra vertical padding between rows so the second row's
         # titles never sit on the first row's "seconds ago" labels.
@@ -3751,7 +3941,7 @@ class RavenMonitorApp:
                 fill.set_visible(False)
             self._chart_limits[key] = (0, self._history_seconds, 0, ymax)
 
-        self.canvas = FigureCanvasTkAgg(self.fig, master=self._scroll_inner)
+        self.canvas = _FigureCanvasTkAgg(self.fig, master=self._scroll_inner)
         self._canvas_widget = self.canvas.get_tk_widget()
         # A window resize makes matplotlib resize the figure and
         # queue its own idle redraw (background only, since the
@@ -4114,6 +4304,336 @@ class RavenMonitorApp:
         except Exception:
             pass
 
+    # -- Benchmark mode ----------------------------------------------------
+    # See benchmark.py: a one-click ~60 s load (CPU single-core,
+    # CPU all-cores, memory, disk) that scores this PC. The load
+    # runs in a background thread; the thread only posts progress
+    # and the finished result to _benchmark_queue, and the main
+    # thread applies them with _poll_benchmark — the worker never
+    # touches tkinter (same rule as the update checker).
+
+    def _show_benchmark(self) -> None:
+        """Benchmark window: past runs, Run / Cancel, results.
+
+        One window at a time: opening it again while a run is in
+        progress just raises the window that is already there.
+        Closing it mid-run cancels the run — a load the user can
+        no longer see is a load that should stop.
+        """
+        if self._benchmark_window is not None:
+            try:
+                self._benchmark_window.lift()
+                self._benchmark_window.focus_set()
+                return
+            except tk.TclError:
+                self._benchmark_window = None
+        window = tk.Toplevel(self.root)
+        window.title("Benchmark")
+        window.configure(bg=BG)
+        window.geometry("540x640")
+        window.transient(self.root)
+        self._benchmark_window = window
+        window.protocol("WM_DELETE_WINDOW", self._close_benchmark_window)
+        tk.Label(window, text="Benchmark", font=TITLE_FONT,
+                 bg=BG, fg=TEXT).pack(anchor="w", padx=16, pady=(14, 0))
+        tk.Label(
+            window,
+            text="A ~60-second load on your CPU, memory and disk, "
+                 "then a score for this PC.",
+            font=SUBTITLE_FONT, bg=BG, fg=MUTED).pack(
+                anchor="w", padx=16, pady=(0, 8))
+
+        # Run / Cancel / Close are pinned to the bottom first,
+        # and the intro, progress, results and history scroll
+        # above them (the session-summary pattern).
+        buttons = tk.Frame(window, bg=BG)
+        buttons.pack(side="bottom", fill="x", padx=16, pady=(0, 14))
+        body = self._scrollable_area(window)
+        self._benchmark_body = body
+
+        self._benchmark_stage_var = tk.StringVar(value="")
+        tk.Label(body, textvariable=self._benchmark_stage_var,
+                 font=CARD_FONT, bg=BG, fg=MUTED).pack(
+                     anchor="w", padx=16, pady=(0, 4))
+        self._benchmark_bar = ttk.Progressbar(
+            body, orient="horizontal", length=480, mode="determinate")
+        self._benchmark_bar.pack(fill="x", padx=16, pady=(0, 8))
+        self._benchmark_bar.pack_forget()
+
+        self._benchmark_run_btn = tk.Button(
+            buttons, text="Run benchmark",
+            command=self._start_benchmark,
+            bg=ACCENT, fg=BG, relief="flat",
+            padx=16, pady=6, activebackground=ACCENT_LIGHT,
+            activeforeground=BG)
+        self._benchmark_run_btn.pack(side="left")
+        self._benchmark_cancel_btn = tk.Button(
+            buttons, text="Cancel",
+            command=self._cancel_benchmark,
+            bg=PANEL, fg=TEXT, relief="flat",
+            padx=16, pady=6, activebackground=PANEL_HOVER,
+            activeforeground=TEXT, state="disabled")
+        self._benchmark_cancel_btn.pack(side="left", padx=(8, 0))
+        tk.Button(buttons, text="Close",
+                  command=self._close_benchmark_window,
+                  bg=PANEL, fg=TEXT, relief="flat",
+                  padx=16, pady=6, activebackground=PANEL_HOVER,
+                  activeforeground=TEXT).pack(side="right")
+
+        self._fill_benchmark_body()
+
+    def _fill_benchmark_body(self) -> None:
+        """Intro + results (if any) + past runs, inside the dialog."""
+        body = self._benchmark_body
+        if body is None:
+            return
+        for child in body.winfo_children():
+            # The stage label and progress bar live at the top of
+            # the body and are not part of the refillable content.
+            if child is self._benchmark_bar:
+                continue
+            if isinstance(child, tk.Label) and child.cget(
+                    "textvariable") == str(self._benchmark_stage_var):
+                continue
+            child.destroy()
+        tk.Label(
+            body,
+            text="Scores only mean something compared with other "
+                 "Raven Monitor runs on this PC — before and after "
+                 "an upgrade, say. They are not comparable with "
+                 "other benchmark tools. There is no 3D test: the "
+                 "GPU section shows temperature, clock and power "
+                 "during the run instead.",
+            font=CARD_FONT, bg=BG, fg=MUTED, wraplength=480,
+            justify="left", anchor="w").pack(
+                anchor="w", padx=16, pady=(0, 8))
+        if self._benchmark_result is not None:
+            self._fill_benchmark_result(body, self._benchmark_result)
+        self._fill_benchmark_history(body)
+
+    def _fill_benchmark_result(self, body: tk.Frame,
+                               result: BenchmarkResult) -> None:
+        """The finished run's scores, thermals and comparison."""
+        stats = tk.Frame(body, bg=BG)
+        stats.pack(fill="x", padx=16, pady=4)
+        stats.columnconfigure(1, weight=1)
+        rows: list[tuple[str, str]] = [
+            ("Overall score",
+             f"{result.overall_score:,}"
+             if result.overall_score is not None else "—"),
+            ("CPU (single core)",
+             _fmt_score(result.cpu_single_score,
+                        result.cpu_single_mbs, "MB/s")),
+            ("CPU (all cores)",
+             _fmt_score(result.cpu_multi_score,
+                        result.cpu_multi_mbs, "MB/s")),
+            ("Memory",
+             _fmt_score(result.memory_score,
+                        result.memory_mbs, "MB/s")),
+            ("Disk",
+             _fmt_score(result.disk_score, None, "")
+             if result.disk_read_mbs is None
+             else f"{result.disk_score:,}  "
+                  f"(read {result.disk_read_mbs:,.0f} MB/s, "
+                  f"write {result.disk_write_mbs:,.0f} MB/s)"),
+            ("Peak CPU temp", fmt_temp(result.peak_cpu_temp_c)),
+            ("Peak GPU temp", fmt_temp(result.peak_gpu_temp_c)),
+            ("Avg GPU clock", fmt_mhz(result.avg_gpu_clock_mhz)),
+            ("Peak GPU power", fmt_watts(result.peak_gpu_power_w)),
+        ]
+        for i, (label, value) in enumerate(rows):
+            tk.Label(stats, text=label, font=("Segoe UI", 9, "bold"),
+                     bg=BG, fg=MUTED, width=16, anchor="w").grid(
+                         row=i, column=0, sticky="w", padx=4, pady=2)
+            tk.Label(stats, text=value, font=CARD_FONT,
+                     bg=BG, fg=TEXT, anchor="w").grid(
+                         row=i, column=1, sticky="w", padx=4, pady=2)
+        if result.throttling_suspected:
+            tk.Label(
+                body,
+                text="Possible throttling: the PC was hot and a CPU "
+                     "stage slowed down in its second half. Check "
+                     "cooling before trusting this run's scores.",
+                font=CARD_FONT, bg=BG, fg=AMBER, wraplength=480,
+                justify="left", anchor="w").pack(
+                    anchor="w", padx=16, pady=(4, 0))
+        previous = self._benchmark_previous_result
+        if previous is not None:
+            deltas = compare_results(result, previous)
+            changed = [(part, delta) for part, delta in deltas.items()
+                       if delta is not None]
+            if changed:
+                names = {
+                    "cpu_single_score": "CPU single-core",
+                    "cpu_multi_score": "CPU all-cores",
+                    "memory_score": "Memory",
+                    "disk_score": "Disk",
+                    "overall_score": "Overall",
+                }
+                summary = ", ".join(
+                    f"{names[part]} {delta:+.1f}%"
+                    for part, delta in changed)
+                tk.Label(
+                    body,
+                    text=f"vs previous run "
+                         f"({previous.started_label}): {summary}",
+                    font=CARD_FONT, bg=BG, fg=GREEN, wraplength=480,
+                    justify="left", anchor="w").pack(
+                        anchor="w", padx=16, pady=(4, 0))
+
+    def _fill_benchmark_history(self, body: tk.Frame) -> None:
+        """Past runs, newest first — the before/after comparison."""
+        runs = self._benchmark_store.load()
+        frame = tk.LabelFrame(body, text="Past runs",
+                              bg=PANEL, fg=MUTED, bd=1, relief="solid",
+                              highlightbackground=PANEL_BORDER,
+                              padx=10, pady=8)
+        frame.pack(fill="x", padx=16, pady=8)
+        if not runs:
+            tk.Label(frame,
+                     text="No runs yet — run your first benchmark "
+                          "above.",
+                     font=CARD_FONT, bg=PANEL, fg=MUTED,
+                     wraplength=460, justify="left").pack(
+                         anchor="w", padx=4, pady=4)
+            return
+        for run in reversed(runs[-5:]):
+            overall = (f"{run.overall_score:,}"
+                       if run.overall_score is not None else "—")
+            tk.Label(
+                frame,
+                text=f"{run.started_label}  •  Overall {overall}  •  "
+                     f"CPU {run.cpu_multi_score or '—'}  •  "
+                     f"Disk {run.disk_score or '—'}",
+                font=CARD_FONT, bg=PANEL, fg=TEXT,
+                anchor="w", justify="left").pack(
+                    anchor="w", padx=4, pady=2)
+
+    def _benchmark_previous(self) -> BenchmarkResult | None:
+        """The most recent saved run (not the one just finished).
+
+        Called before the new result is saved, so the comparison
+        is against the previous run — never the run itself.
+        """
+        runs = self._benchmark_store.load()
+        return runs[-1] if runs else None
+
+    def _start_benchmark(self) -> None:
+        """Start a run in a background thread (see benchmark.py)."""
+        if self._benchmark_running:
+            return
+        self._benchmark_running = True
+        self._benchmark_result = None
+        self._benchmark_cancel = threading.Event()
+        if self._benchmark_run_btn is not None:
+            self._benchmark_run_btn.configure(state="disabled")
+        if self._benchmark_cancel_btn is not None:
+            self._benchmark_cancel_btn.configure(state="normal")
+        if self._benchmark_bar is not None:
+            self._benchmark_bar.configure(value=0)
+            self._benchmark_bar.pack(fill="x", padx=16, pady=(0, 8))
+        if self._benchmark_stage_var is not None:
+            self._benchmark_stage_var.set("Starting…")
+        self._fill_benchmark_body()
+
+        runner = BenchmarkRunner(
+            sample_fn=lambda: self._latest_sample)
+        cancel = self._benchmark_cancel
+        queue_ = self._benchmark_queue
+
+        def _go() -> None:
+            try:
+                result = runner.run(
+                    progress=lambda label, elapsed, total:
+                    queue_.put(("progress", label, elapsed, total)),
+                    cancel=cancel)
+                queue_.put(("done", result, False))
+            except Exception as exc:  # a failed run, not a cancel
+                queue_.put(("done", None, str(exc)))
+
+        threading.Thread(target=_go, daemon=True).start()
+        self.root.after(200, self._poll_benchmark)
+
+    def _cancel_benchmark(self) -> None:
+        """Stop the load promptly; the run saves nothing."""
+        if self._benchmark_cancel is not None:
+            self._benchmark_cancel.set()
+        if self._benchmark_cancel_btn is not None:
+            self._benchmark_cancel_btn.configure(state="disabled")
+        if self._benchmark_stage_var is not None:
+            self._benchmark_stage_var.set("Cancelling…")
+
+    def _poll_benchmark(self) -> None:
+        """Apply finished benchmark progress / results (main thread)."""
+        while True:
+            try:
+                item = self._benchmark_queue.get_nowait()
+            except queue.Empty:
+                break
+            kind = item[0]
+            if kind == "progress":
+                _, label, elapsed, total = item
+                if self._benchmark_stage_var is not None:
+                    self._benchmark_stage_var.set(
+                        f"{label} — {int(elapsed)}s of ~{int(total)}s")
+                if self._benchmark_bar is not None:
+                    self._benchmark_bar.configure(
+                        maximum=max(total, 1.0), value=elapsed)
+            elif kind == "done":
+                _, result, error = item
+                self._benchmark_running = False
+                if self._benchmark_bar is not None:
+                    self._benchmark_bar.pack_forget()
+                if self._benchmark_run_btn is not None:
+                    self._benchmark_run_btn.configure(state="normal")
+                if self._benchmark_cancel_btn is not None:
+                    self._benchmark_cancel_btn.configure(
+                        state="disabled")
+                if result is not None:
+                    self._benchmark_result = result
+                    # Capture the previous run BEFORE saving this
+                    # one, or the comparison would be against
+                    # itself (every delta 0%).
+                    self._benchmark_previous_result = \
+                        self._benchmark_previous()
+                    self._benchmark_store.save(result)
+                    if self._benchmark_stage_var is not None:
+                        self._benchmark_stage_var.set(
+                            f"Finished in "
+                            f"{result.duration_seconds:.0f}s — "
+                            f"overall {result.overall_score:,}"
+                            if result.overall_score is not None
+                            else "Finished.")
+                elif isinstance(error, str):
+                    if self._benchmark_stage_var is not None:
+                        self._benchmark_stage_var.set(
+                            f"Benchmark failed: {error}")
+                else:
+                    if self._benchmark_stage_var is not None:
+                        self._benchmark_stage_var.set(
+                            "Benchmark cancelled — no result saved.")
+                self._fill_benchmark_body()
+                return
+        if self._benchmark_running:
+            self.root.after(200, self._poll_benchmark)
+
+    def _close_benchmark_window(self) -> None:
+        """Close the dialog; a run in progress is cancelled first."""
+        if self._benchmark_running:
+            self._cancel_benchmark()
+        window = self._benchmark_window
+        self._benchmark_window = None
+        self._benchmark_body = None
+        self._benchmark_stage_var = None
+        self._benchmark_bar = None
+        self._benchmark_run_btn = None
+        self._benchmark_cancel_btn = None
+        if window is not None:
+            try:
+                window.destroy()
+            except tk.TclError:
+                pass
+
     # -- FPS controls ------------------------------------------------------
 
     def _fps_status_text(self) -> str:
@@ -4448,6 +4968,14 @@ class RavenMonitorApp:
         alert_count = sum(
             1 for fired_at, _s, _t, _th in self._alert_events
             if summary.started_at <= fired_at <= summary.ended_at)
+        # Events up to this session's end can never be counted by
+        # a later session (later sessions start after this one
+        # ends), so forget them instead of letting the list grow
+        # for the whole run. Events after the session ended stay:
+        # a session started later could still count them.
+        self._alert_events = [
+            event for event in self._alert_events
+            if event[0] > summary.ended_at]
         if show_popup and self._settings.get(
                 "show_session_summary", True):
             self._show_session_summary(summary, alert_count=alert_count)
@@ -4830,6 +5358,16 @@ class RavenMonitorApp:
                 # and latching). Readings are the latest sample;
                 # a sensor that is missing (None) can never alert.
                 if self._settings.get("alerts_enabled", True):
+                    # Backstop for the fired-alert history (see
+                    # MAX_ALERT_EVENTS): _end_session prunes
+                    # everything up to the session it just closed,
+                    # but a flapping rule with no session ever
+                    # running could still grow the list for the
+                    # whole run. Oldest first — the newest events
+                    # are the ones a session could still count.
+                    if len(self._alert_events) > MAX_ALERT_EVENTS:
+                        del self._alert_events[
+                            :len(self._alert_events) - MAX_ALERT_EVENTS]
                     readings = {
                         "gpu_temp": sample.gpu_temp_c,
                         "cpu_temp": sample.cpu_temp_c,
@@ -5151,6 +5689,67 @@ class RavenMonitorApp:
                            if keep_max else bucket[-1])
         return out
 
+    def _charts_visible(self) -> bool:
+        """True when the chart canvas is actually on screen.
+
+        The charts sit below the fold at the default window size
+        — the Overview cards fill the first screen — so most ticks
+        would repaint a picture nobody can see. A window that is
+        minimised, or withdrawn to the tray, counts as not visible
+        too. Deliberately cheap: a few winfo calls, no drawing.
+        """
+        try:
+            if not self.root.winfo_viewable():
+                return False
+        except tk.TclError:
+            return False
+        widget = getattr(self, "_canvas_widget", None)
+        scroll = getattr(self, "_scroll_canvas", None)
+        if widget is None or scroll is None:
+            return False
+        try:
+            top = widget.winfo_rooty()
+            bottom = top + widget.winfo_height()
+            vp_top = scroll.winfo_rooty()
+            vp_bottom = vp_top + scroll.winfo_height()
+        except tk.TclError:
+            return False
+        return bottom > vp_top and top < vp_bottom
+
+    def _redraw_stale_charts(self) -> None:
+        """Repaint the charts the moment they scroll back into view.
+
+        Called after any scroll (wheel, scrollbar, sidebar nav):
+        if a tick skipped the repaint while the charts were hidden,
+        paint them now instead of leaving a stale picture until the
+        next tick. A no-op when nothing was skipped. The idle
+        update first is load-bearing: a scroll moves the inner
+        frame, but winfo_rooty() still reports the old position
+        until geometry is recomputed — without it the charts would
+        still look hidden right after scrolling to them. The stale
+        flag is re-checked afterwards, because that idle pass may
+        itself have run the queued resize repaint already.
+        """
+        if not getattr(self, "_chart_stale", False):
+            return
+        try:
+            self.root.update_idletasks()
+        except tk.TclError:
+            return
+        if not getattr(self, "_charts_built", False):
+            # Charts not built yet (lazy — see _ensure_charts):
+            # build them once the user has scrolled to the bottom
+            # of the page, where they live, and jump to them.
+            if self._scrolled_to_bottom():
+                if self._ensure_charts() and self._canvas_widget is not None:
+                    self._scroll_to_widget(self._canvas_widget)
+            return
+        if getattr(self, "_chart_stale", False) and self._charts_visible():
+            try:
+                self._redraw_charts()
+            except Exception:
+                pass
+
     def _redraw_charts(self) -> None:
         """Repaint the charts for the latest history.
 
@@ -5176,8 +5775,28 @@ class RavenMonitorApp:
         # samples have arrived (e.g. right after a rebuild).
         if not self.times or not self._visible_chart_keys:
             return
+        # The charts are below the fold at the default size (and
+        # invisible while the window is minimised or in the tray):
+        # skip the ~9 ms repaint and mark them stale, so the next
+        # scroll back repaints immediately (see
+        # _redraw_stale_charts). History keeps appending either
+        # way — the next visible repaint draws all of it. This
+        # check comes before the canvas check on purpose: charts
+        # not built yet (lazy — see _ensure_charts) also count as
+        # stale, so the first scroll to them builds them instead
+        # of leaving the flag clear and the charts unbuilt. A
+        # window tall enough to fit the whole page builds them
+        # here instead — they would be on screen if they existed,
+        # so there is no scroll to wait for.
+        if not self._charts_visible():
+            self._chart_stale = True
+            if (not getattr(self, "_charts_built", False)
+                    and self._scrolled_to_bottom()):
+                self._ensure_charts()
+            return
         if getattr(self, "canvas", None) is None:
             return
+        self._chart_stale = False
         # x is seconds since the oldest point in the window.
         x = [t - self.times[0] for t in self.times]
         x_max = max(self._history_seconds,

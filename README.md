@@ -170,6 +170,14 @@ or other Linux FPS replacement in this version.
   GitHub for a newer version and shows a small note in the
   corner of the bottom bar when one is out. It sends no data
   about you or your PC, and can be turned off in Settings.
+- **Benchmark mode** — one click runs a ~60-second load on
+  your CPU, memory and disk, then scores this PC (CPU
+  single-core and all-cores, memory, disk, plus one overall
+  score). Runs are saved, so you can compare before and after
+  an upgrade. Scores only mean something against other Raven
+  Monitor runs on the same PC — not against other benchmark
+  tools — and there is no 3D test: the GPU section shows
+  temperature, clock and power during the run instead.
 - **Controls** — refresh rate (1 s / 2 s / 5 s), pause / resume,
   clear history and dark theme.
 - **CSV logging** — optional per-sample log in `logs/` with a timestamp,
@@ -994,6 +1002,38 @@ environment is activated (`.venv\Scripts\activate`) before running
 `pip install -r requirements.txt`.
 
 ## Changelog
+
+### v2.2.0 — 2026-12-07
+
+- **Benchmark mode:** one click in the sidebar (Tools →
+  Benchmark) runs a ~60-second load — CPU single-core and
+  all-cores, memory bandwidth, disk read/write — then scores
+  this PC, with one overall score and a per-part breakdown.
+  Temperatures, clocks and power are watched throughout, so
+  throttling shows up in the result, and every run is saved
+  for before-and-after comparisons (a CPU upgrade, a cooler
+  change). The run happens in a background thread, so the
+  window and the 1-second tick stay responsive, and Cancel
+  stops it promptly. Scores only compare with other Raven
+  Monitor runs on the same machine — not with other benchmark
+  tools — and there is no 3D test: the GPU section reports
+  temperature, clock and power instead.
+- **Performance pass:** the tick is lighter — charts are only
+  repainted while they are actually on screen (they sit below
+  the fold at the default size, so most ticks skipped a ~9 ms
+  repaint they could not show), and CPU temperatures are read
+  in one sensor pass per tick instead of two. The fired-alert
+  history is also pruned when a session ends, so it can no
+  longer grow for the whole run. Same readings, same layout,
+  just less work per second.
+- **Lighter memory:** matplotlib is only loaded and the charts
+  only built the first time you actually look at them — a run
+  that stays on the Overview (or sits in the tray) now idles
+  at ~49 MB instead of ~104 MB. The charts appear on first
+  view exactly as before, with all the history collected since
+  launch; that first look takes a moment longer while the
+  charting library loads. Same readings, same layout, just
+  less RAM while the charts are not on screen.
 
 ### v2.1.0 — 2026-12-07
 

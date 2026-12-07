@@ -120,6 +120,9 @@ def main():
 
     try:
         app = app_mod.RavenMonitorApp(root)
+        # Charts are built lazily (v2.2.0): this suite measures the
+        # real repaint, so build them explicitly first.
+        app._ensure_charts()
         # Let a few real ticks run so the charts have data.
         end = time.time() + 4
         while time.time() < end:
@@ -128,6 +131,13 @@ def main():
         root.update()
 
         # -- a whole tick stays well inside the 1 s refresh ---------
+        # Charts sit below the fold at the default size, and a tick
+        # skips the repaint while they are off screen (v2.2.0):
+        # scroll them into view so the timing and blit checks below
+        # measure the real repaint, not the skip.
+        app._scroll_canvas.yview_moveto(1.0)
+        root.update()
+
         def _one_tick():
             app._tick()
             if app._after_id is not None:

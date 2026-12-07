@@ -1187,6 +1187,33 @@ def _cpu_temp_windows_wmi() -> float | None:
     return package_temp if package_temp is not None else core_temp
 
 
+def get_cpu_temps() -> tuple[float | None, tuple[float, ...]]:
+    """(package temp, per-core temps) from a single sensor pass.
+
+    The tick used to call get_cpu_temp() and get_cpu_core_temps()
+    separately, and on Linux each one re-ran psutil's temperature
+    scan — two /sys walks per tick for the same numbers. One call
+    here reads the sensors once and returns both.
+    """
+    if platform.system() == "Windows":
+        temp = _cpu_temp_windows_wmi()
+        if temp is None:
+            # psutil rarely reports temperatures on Windows, but
+            # try anyway.
+            try:
+                temps = psutil.sensors_temperatures()
+                for entries in temps.values():
+                    if entries:
+                        value = _safe_temp(entries[0].current)
+                        if value is not None:
+                            temp = value
+                            break
+            except (AttributeError, NotImplementedError):
+                pass
+        return temp, _lhm_cpu_core_temps()
+    return _cpu_temps_linux()
+
+
 def get_cpu_core_temps() -> tuple[float, ...]:
     """Per-core CPU temperatures, or () when no sensor exposes them.
 
@@ -1195,29 +1222,12 @@ def get_cpu_core_temps() -> tuple[float, ...]:
     temperature sensor, so this is empty there — the package
     temperature (get_cpu_temp) is still reported.
     """
-    if platform.system() == "Windows":
-        return _lhm_cpu_core_temps()
-    return _cpu_temps_linux()[1]
+    return get_cpu_temps()[1]
 
 
 def get_cpu_temp() -> float | None:
     """CPU temperature in °C, or None if no sensor is available."""
-    if platform.system() == "Windows":
-        temp = _cpu_temp_windows_wmi()
-        if temp is not None:
-            return temp
-        # psutil rarely reports temperatures on Windows, but try anyway.
-        try:
-            temps = psutil.sensors_temperatures()
-            for entries in temps.values():
-                if entries:
-                    value = _safe_temp(entries[0].current)
-                    if value is not None:
-                        return value
-        except (AttributeError, NotImplementedError):
-            pass
-        return None
-    return _cpu_temp_linux()
+    return get_cpu_temps()[0]
 
 
 def _parse_float(value: str) -> float | None:
@@ -1367,10 +1377,12 @@ class Collector:
         mem = psutil.virtual_memory()
         gpu = get_gpu_live(self.info.gpu_vendor)
         # Per-core CPU usage (cheap — one /proc/stat read) and
-        # per-core temperatures (where the platform exposes them).
-        # Empty per-core temps become None: no sensor, no number.
+        # the CPU temperatures in a single sensor pass (see
+        # get_cpu_temps: package + per-core together, not two
+        # scans). Empty per-core temps become None: no sensor,
+        # no number.
         per_core = psutil.cpu_percent(interval=None, percpu=True)
-        core_temps = get_cpu_core_temps()
+        cpu_temp, core_temps = get_cpu_temps()
         # One wall-clock read per tick: the sample timestamp and
         # the uptime share it (they used to call time.time() twice).
         now_wall = time.time()
@@ -1393,7 +1405,7 @@ class Collector:
         sample = Sample(
             timestamp=now_wall,
             cpu_percent=psutil.cpu_percent(interval=None),
-            cpu_temp_c=get_cpu_temp(),
+            cpu_temp_c=cpu_temp,
             cpu_freq_mhz=float(freq.current) if freq else None,
             ram_percent=float(mem.percent),
             ram_used_gb=mem.used / (1024 ** 3),

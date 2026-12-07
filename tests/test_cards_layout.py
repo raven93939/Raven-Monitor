@@ -200,6 +200,9 @@ else:
     _app._apply_theme("Graphite")
     _root.update()
     _root.update_idletasks()
+    # Charts are built lazily (v2.2.0): the layout checks below
+    # need the real canvas, so build it explicitly first.
+    _app._ensure_charts()
     _app._update_cards(_full_sample())
     _root.update_idletasks()
 

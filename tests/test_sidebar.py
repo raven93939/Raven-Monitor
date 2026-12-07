@@ -8,10 +8,10 @@ theme. What is locked in here:
 1. Structure. The sidebar exists next to the main content,
    with sections MONITOR / TRACKING / TOOLS / SYSTEM and one
    button per real feature — Overview, Charts, Top Processes,
-   Sessions, Overlay, Mini Mode, Alerts, Customise view,
-   Settings — plus FPS Tracking and Steam Games on Windows
-   only (they are omitted on Linux, like the FPS row, so
-   there is never a dead menu item).
+   Sessions, Overlay, Mini Mode, Benchmark, Alerts, Customise
+   view, Settings — plus FPS Tracking and Steam Games on
+   Windows only (they are omitted on Linux, like the FPS row,
+   so there is never a dead menu item).
 2. Navigation. Overview scrolls to the top, Charts scrolls
    to the charts, Customise view opens the view panel, and
    every other item opens the existing dialog or toggles the
@@ -178,7 +178,8 @@ else:
     _expected = {"overview": "Overview", "charts": "Charts",
                  "processes": "Top Processes",
                  "sessions": "Sessions", "overlay": "Overlay",
-                 "mini": "Mini Mode", "alerts": "Alerts",
+                 "mini": "Mini Mode", "benchmark": "Benchmark",
+                 "alerts": "Alerts",
                  "customise": "Customise view",
                  "settings": "Settings"}
     if FPS_SUPPORTED:

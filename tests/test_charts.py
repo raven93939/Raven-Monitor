@@ -141,6 +141,9 @@ def main():
         _root.withdraw()
         _app = RavenMonitorApp(_root)
         _root.update()
+        # Charts are built lazily (v2.2.0): build them explicitly
+        # before exercising the rebuild path.
+        _app._ensure_charts()
         # Count, not names: the live canvas legitimately replaces its
         # own photo image when it resizes (a new name, old one freed),
         # so the set of names can churn while the count stays flat.
@@ -174,7 +177,14 @@ def main():
         # rewrites the vertices of the two PolyCollections created
         # in _rebuild_charts instead of removing and recreating
         # them with fill_between every tick (~5 ms/tick of object
-        # churn for the pixel-identical picture).
+        # churn for the pixel-identical picture). _redraw_charts
+        # skips the repaint while the charts are off screen
+        # (v2.2.0) — and this root is withdrawn, so nothing would
+        # draw at all: show the window and scroll the charts into
+        # view before checking what a redraw actually does.
+        _root.deiconify()
+        _app._scroll_canvas.yview_moveto(1.0)
+        _root.update()
         _fills_before = {k: list(v) for k, v in _app.fills.items()}
         _app.times.append(1000.0)
         _app.times.append(1001.0)

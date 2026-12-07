@@ -371,6 +371,9 @@ else:
           ttk.Style().lookup("BarPrimary.TButton", "foreground")
           == app_mod.BG)
 
+    # Charts are built lazily (v2.2.0): the figure and rcParams
+    # checks below need them built explicitly first.
+    _app._ensure_charts()
     import matplotlib.pyplot as plt  # noqa: E402
     check("chart figure uses the panel colour",
           plt.rcParams["figure.facecolor"] == app_mod.PANEL)
