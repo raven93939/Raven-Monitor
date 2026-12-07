@@ -24,7 +24,10 @@ as N/A. No MangoHud or other Linux FPS replacement is included.
 from __future__ import annotations
 
 import os
+import queue
+import threading
 import uuid
+import webbrowser
 from collections import deque
 
 import matplotlib
@@ -37,6 +40,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+from . import __version__
 from .advisor import analyse as analyse_session, too_short_for_advice
 from .alerts import (
     ALERT_SENSORS,
@@ -116,6 +120,11 @@ from .themes import (
 from .tray import TrayController, tray_available
 import raven_monitor.tray as tray_mod
 from .paths import project_root
+from .update_checker import (
+    RELEASES_PAGE_URL,
+    fetch_latest_version,
+    is_newer,
+)
 
 # ---------------------------------------------------------------------------
 # Theme — five colour schemes from one table (see themes.py).
@@ -715,6 +724,21 @@ class RavenMonitorApp:
         # theme switch rebuilds it so it repaints in the new
         # scheme instead of keeping the old colours.
         self._settings_window: tk.Toplevel | None = None
+        # Update checker (see update_checker.py): the version a
+        # check found (None when none found yet) and the corner
+        # label showing it — the label is created in
+        # _build_controls and rebuilt with the window on a theme
+        # switch, while the found version survives the rebuild.
+        self._update_available_version: str | None = None
+        self._update_label: tk.Label | None = None
+        # The Settings window's manual-check result line, while
+        # that window is open (None otherwise).
+        self._update_status_var: tk.StringVar | None = None
+        # The background check posts (latest, status_var) tuples
+        # here; _poll_update_result on the main thread picks them
+        # up. _update_pending counts checks still in flight.
+        self._update_queue: queue.Queue = queue.Queue()
+        self._update_pending = 0
         self._latest_sample = None
         # Top processes (see processes.py): the cached listing and
         # the window showing it (None while closed).
@@ -793,6 +817,13 @@ class RavenMonitorApp:
         # _maybe_prompt_running_game). The delay keeps it out of
         # the way of the app starting up.
         self.root.after(1500, self._maybe_prompt_running_game)
+        # Update checker: one anonymous request to GitHub in a
+        # background thread, only when the setting is on. It can
+        # never block startup or the tick — the result is applied
+        # on the main thread, and a failed check just shows
+        # nothing (see _check_for_updates).
+        if self._settings.get("check_updates", True):
+            self._check_for_updates()
 
     def _save_config(self) -> bool:
         """Save visibility + feature settings + overlay layout."""
@@ -1472,6 +1503,7 @@ class RavenMonitorApp:
         self._view_body = None
         self._view_toggle_btn = None
         self._session_btn = None
+        self._update_label = None
         self._fps_btn = None
         self._fps_entry = None
         self.root.configure(bg=BG)
@@ -1956,6 +1988,15 @@ class RavenMonitorApp:
             self._save_config()
             _sync()
             self._apply_settings_to_ui()
+            if key == "check_updates":
+                # Turning the checker on runs a check straight
+                # away, so the corner note appears without a
+                # restart; turning it off hides a note that is
+                # already showing.
+                if wanted:
+                    self._check_for_updates()
+                else:
+                    self._hide_update_label()
 
         def _on_int(key: str, var: tk.StringVar, entry: tk.Entry,
                     default: int, minimum: int, maximum: int) -> None:
@@ -2002,6 +2043,7 @@ class RavenMonitorApp:
                 else "Charts" if entry["key"] == "chart_window"
                 else "System tray" if entry["key"] == "tray_enabled"
                 else "Startup" if entry["key"] == "auto_start"
+                else "Updates" if entry["key"] == "check_updates"
                 else "Sessions" if entry["key"] in (
                     "record_sessions", "show_session_summary",
                     "advisor_enabled")
@@ -2009,8 +2051,8 @@ class RavenMonitorApp:
                 else "Mini Mode" if entry["key"].startswith("mini")
                 else "Game detection", []).append(entry)
         order = ["Appearance", "Alerts", "Charts", "System tray",
-                 "Startup", "Sessions", "Game detection", "Overlay",
-                 "Mini Mode"]
+                 "Startup", "Updates", "Sessions", "Game detection",
+                 "Overlay", "Mini Mode"]
         for title in order:
             entries = groups.get(title)
             if not entries:
@@ -2087,6 +2129,23 @@ class RavenMonitorApp:
                           bg=BG, fg=TEXT, relief="flat", padx=12, pady=4,
                           activebackground=PANEL_HOVER,
                           activeforeground=TEXT).pack(anchor="w", padx=4)
+            if title == "Updates":
+                # Manual check: the same background check as
+                # startup, but with the result written under the
+                # button — it works even with the startup check
+                # switched off.
+                status_var = tk.StringVar(value="")
+                self._update_status_var = status_var
+                tk.Button(frame, text="Check for updates now",
+                          command=lambda: self._check_for_updates(
+                              status_var),
+                          bg=BG, fg=TEXT, relief="flat", padx=12, pady=4,
+                          activebackground=PANEL_HOVER,
+                          activeforeground=TEXT).pack(anchor="w", padx=4)
+                tk.Label(frame, textvariable=status_var,
+                         font=SUBTITLE_FONT, bg=PANEL, fg=MUTED,
+                         wraplength=560, justify="left").pack(
+                             anchor="w", padx=22, pady=(0, 6))
             if title == "System tray" and not tray_available():
                 tk.Label(frame,
                          text="Not available on this system — the tray "
@@ -3897,6 +3956,27 @@ class RavenMonitorApp:
                       "Overlay shortcut: Windows only — use the Overlay button",
                  bg=BG, fg=MUTED, font=SUBTITLE_FONT).pack(
                      side="left", padx=12)
+        # Update checker: a small note in the far-right corner of
+        # the bottom bar, only while a newer version is available
+        # (see _show_update_label). It is created here but not
+        # packed — an empty label would still take up space, so
+        # the corner stays empty when the app is up to date or
+        # the check could not run. Clicking it opens the releases
+        # page in the default browser.
+        self._update_label = tk.Label(
+            tools_bar, text="", bg=BG, fg=ACCENT,
+            font=SUBTITLE_FONT, cursor="hand2")
+        self._update_label.bind("<Button-1>", self._open_releases_page)
+        self._update_label.bind(
+            "<Enter>",
+            lambda _e: self._update_label.configure(fg=ACCENT_LIGHT))
+        self._update_label.bind(
+            "<Leave>",
+            lambda _e: self._update_label.configure(fg=ACCENT))
+        if self._update_available_version is not None:
+            # A theme switch rebuilt the window: put the note
+            # back, so a found update is not lost by re-theming.
+            self._show_update_label(self._update_available_version)
 
         # -- FPS tracking row ------------------------------------------------
         # Windows only: PresentMon captures frames for the target
@@ -3931,6 +4011,108 @@ class RavenMonitorApp:
         self._fps_btn.pack(side="left", padx=(0, 6))
         tk.Label(fps_bar, textvariable=self._fps_status_var, bg=BG,
                  fg=MUTED, font=SUBTITLE_FONT).pack(side="left", padx=8)
+
+    # -- Update checker ----------------------------------------------------
+
+    def _check_for_updates(
+        self, status_var: tk.StringVar | None = None,
+    ) -> None:
+        """Ask GitHub for a newer release, in a background thread.
+
+        ``status_var`` is the Settings window's result line (None
+        for the silent startup check). The network call never runs
+        on the main thread, so it cannot slow startup or the
+        1-second tick. The thread only fetches and puts the result
+        in a queue — it never touches tkinter, which must only be
+        called from the main thread (a widget call from the worker
+        raises "main thread is not in main loop"). A poll on the
+        main thread (see _poll_update_result) picks the result up
+        and applies it. A failed check is silent for the startup
+        path (no label, no error); the manual path reports it in
+        the Settings window instead (see _on_update_checked).
+        """
+        self._update_pending += 1
+        if self._update_pending == 1:
+            self.root.after(200, self._poll_update_result)
+
+        def _run() -> None:
+            latest = fetch_latest_version()
+            self._update_queue.put((latest, status_var))
+
+        threading.Thread(target=_run, daemon=True).start()
+
+    def _poll_update_result(self) -> None:
+        """Apply finished update checks (main thread).
+
+        Drains the queue of (latest, status_var) results and
+        applies each with _on_update_checked. Keeps polling
+        every 200 ms while a check is still in flight, and stops
+        once every started check has reported back.
+        """
+        while True:
+            try:
+                latest, status_var = self._update_queue.get_nowait()
+            except queue.Empty:
+                break
+            self._update_pending -= 1
+            try:
+                self._on_update_checked(latest, status_var)
+            except tk.TclError:
+                pass
+        if self._update_pending > 0:
+            try:
+                self.root.after(200, self._poll_update_result)
+            except tk.TclError:
+                pass
+
+    def _on_update_checked(
+        self, latest: str | None,
+        status_var: tk.StringVar | None = None,
+    ) -> None:
+        """Apply an update-check result (main thread).
+
+        ``latest`` is the newest release version, or None when the
+        check could not be completed. The distinction matters for
+        the manual check: "up to date" and "could not check" are
+        different answers, and the status line says which.
+        """
+        if latest is not None and is_newer(latest, __version__):
+            self._show_update_label(latest)
+            if status_var is not None:
+                status_var.set(
+                    f"Version {latest} is available — see the note "
+                    "in the corner of the main window.")
+        elif latest is not None:
+            if status_var is not None:
+                status_var.set(
+                    f"You're up to date (version {__version__}).")
+        else:
+            if status_var is not None:
+                status_var.set(
+                    "Could not check for updates — are you online?")
+
+    def _show_update_label(self, version: str) -> None:
+        """Show the corner note: "v2.1.0 available"."""
+        self._update_available_version = version
+        label = self._update_label
+        if label is None:
+            return
+        label.configure(text=f"v{version} available")
+        label.pack(side="right", padx=(12, 0))
+
+    def _hide_update_label(self) -> None:
+        """Hide the corner note (update checks switched off)."""
+        self._update_available_version = None
+        label = self._update_label
+        if label is not None:
+            label.pack_forget()
+
+    def _open_releases_page(self, _event: object = None) -> None:
+        """Open the GitHub releases page in the default browser."""
+        try:
+            webbrowser.open(RELEASES_PAGE_URL)
+        except Exception:
+            pass
 
     # -- FPS controls ------------------------------------------------------
 

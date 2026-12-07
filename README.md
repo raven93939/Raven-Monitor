@@ -166,6 +166,10 @@ or other Linux FPS replacement in this version.
 - **Settings** — one window to turn features on or off, with a
   plain-English explanation of what each one does (see "Settings"
   below).
+- **Update checker** — when the app starts it quietly checks
+  GitHub for a newer version and shows a small note in the
+  corner of the bottom bar when one is out. It sends no data
+  about you or your PC, and can be turned off in Settings.
 - **Controls** — refresh rate (1 s / 2 s / 5 s), pause / resume,
   clear history and dark theme.
 - **CSV logging** — optional per-sample log in `logs/` with a timestamp,
@@ -990,6 +994,18 @@ environment is activated (`.venv\Scripts\activate`) before running
 `pip install -r requirements.txt`.
 
 ## Changelog
+
+### v2.1.0 — 2026-12-07
+
+- **Update checker:** when the app starts, it makes one
+  anonymous request to GitHub to see if a newer version is
+  out — if there is, a small note appears in the corner of
+  the bottom bar ("v2.1.0 available"), and clicking it opens
+  the releases page. It sends no data about you or your PC,
+  never blocks startup (the check runs in a background
+  thread), and stays silent when you are up to date or
+  offline. Turn it off in Settings, or check on demand with
+  the "Check for updates now" button there.
 
 ### v2.0.2 — 2026-12-07
 

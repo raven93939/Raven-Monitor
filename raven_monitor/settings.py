@@ -225,6 +225,18 @@ FEATURE_SETTINGS: list[dict] = [
         "default": False,
     },
     {
+        "key": "check_updates",
+        "label": "Check for updates on startup",
+        "description": "When the app starts, it makes one anonymous "
+                       "request to GitHub to see if a newer version is "
+                       "out — if there is, a small note appears in the "
+                       "corner of the bottom bar. It sends no data "
+                       "about you or your PC. Turn off if you never "
+                       "want the app to reach the internet on its own.",
+        "kind": "bool",
+        "default": True,
+    },
+    {
         "key": "game_prompt_enabled",
         "label": "Ask about a running game",
         "description": "When the app opens and a game looks like it "
