@@ -13,10 +13,13 @@
 
 A HWiNFO-style real-time PC hardware monitor for Windows and Linux — live stats,
 specs and graphs in one dark-themed desktop window, with a refreshed
-modern look: softer layered panels, a blue-to-sky gradient accent,
-and gradient-style fills under the charts.
+modern look: grouped CPU, GPU, Memory, System and FPS panels in the
+black-and-grey Graphite theme with a soft green accent, and
+gradient-style fills under the charts.
 
-![Raven Monitor tracking a game on Windows — live FPS, frame time and hardware charts](docs/screenshot.png)
+![Raven Monitor overview in the Graphite theme — CPU, GPU and memory groups with live readings](docs/screenshot.png)
+
+![Raven Monitor charts — CPU, GPU, RAM and FPS history](docs/screenshot-charts.png)
 
 ## Download (Windows)
 
