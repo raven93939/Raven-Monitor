@@ -479,6 +479,20 @@ sensors exist on which platform.
 
 ## How the sensors work
 
+**How often:** every sensor in the table below is re-read once per
+refresh tick — every 1, 2 or 5 seconds, whichever you pick in the
+toolbar (default 1 second). FPS is the exception: PresentMon reports
+one row per frame, so frame times are measured per frame, not per
+tick — see [FPS tracking](#fps-tracking).
+
+**What leaves your PC: nothing.** Raven Monitor makes no network
+calls, collects no telemetry, and needs no account. Every number
+comes from the sources in the table below — the operating system,
+your drivers, or a local tool running on your own machine — and the
+only files it writes are local ones (settings, session history, and
+a CSV log only if you turn logging on). If a source cannot provide
+a value, the card shows **N/A** rather than a guess.
+
 | Sensor | How it is read |
 |---|---|
 | CPU usage, clock, RAM, disk, network, uptime | `psutil` |
