@@ -8,7 +8,10 @@ bottom read as a row of mismatched flat text boxes. The bars now
 use ttk.Buttons on the "Bar" styles (clam theme, already forced
 by the app): one font, one padding, a 1 px border, hover and
 disabled states, with Pause and Start FPS tracking in the accent
-primary style. A hairline divider separates the bars from the
+primary style. Navigation actions (Sessions, Settings, Overlay,
+Mini Mode, Processes, Games) live in the sidebar now, not in
+these bars — the bars keep only the controls with no sidebar
+home, and tests/test_sidebar.py locks that split in. A hairline divider separates the bars from the
 scrolling content, the refresh control is a styled menubutton,
 and the FPS entry has a bordered focus ring.
 
@@ -101,10 +104,8 @@ def _check_bar(root, app, style, expected, theme):
     check("bottom buttons size to their own text (not one fixed width)",
           len(widths) > 1)
     for text, primary in (("Pause", True), ("Clear history", False),
-                          ("Start session", False), ("Sessions", False),
-                          ("Settings", False), ("Overlay", False),
-                          ("Mini Mode", False),
-                          ("Processes", False), ("Sensor details", False)):
+                          ("Start session", False),
+                          ("Sensor details", False)):
         found = _find(bottom, "TButton", text)
         check(f"{text!r} button uses the "
               f"{'primary' if primary else 'secondary'} style",
@@ -146,7 +147,7 @@ def _check_bar(root, app, style, expected, theme):
           style.lookup("BarPrimary.TButton", "background", ("disabled",))
           == theme.BTN_PRIMARY_DISABLED_BG)
     # Hover engages: entering a button makes it active.
-    target = _find(bottom, "TButton", "Settings")[0]
+    target = _find(bottom, "TButton", "Pause")[0]
     target.event_generate("<Enter>")
     root.update()
     check("hovering a button makes it active",
@@ -189,8 +190,7 @@ def main():
     check("FPS row is skipped on Linux (no FPS button)",
           app._fps_btn is None and app._fps_entry is None)
     _check_bar(root, app, style,
-               ["Pause", "Clear history", "Start session", "Sessions",
-                "Settings", "Overlay", "Mini Mode", "Processes",
+               ["Pause", "Clear history", "Start session",
                 "Sensor details"],
                app_module)
     # The refresh control is a styled menubutton, not a raw widget.
@@ -201,7 +201,10 @@ def main():
     check("Log to CSV is a styled checkbutton",
           len(_find(app._bottom_frame, "TCheckbutton", "Log to CSV")) == 1)
 
-    # Clicks still do what they did before the restyle.
+    # Clicks still do what they did before the restyle. The
+    # Settings / Overlay / Processes clicks used to live here;
+    # those actions moved to the sidebar, and their clicks are
+    # covered by tests/test_sidebar.py now.
     pause = _find(app._bottom_frame, "TButton", "Pause")[0]
     pause.invoke()
     root.update()
@@ -211,30 +214,6 @@ def main():
     root.update()
     check("Resume click toggles back to Pause",
           str(pause.cget("text")) == "Pause")
-    _find(app._bottom_frame, "TButton", "Settings")[0].invoke()
-    root.update()
-    settings = [w for w in root.winfo_children()
-                if isinstance(w, tk.Toplevel)]
-    check("Settings click opens the settings window",
-          len(settings) == 1)
-    _close_toplevels(root)
-    before = len([w for w in root.winfo_children()
-                  if isinstance(w, tk.Toplevel)])
-    status_before = app._status_var.get()
-    _find(app._bottom_frame, "TButton", "Overlay")[0].invoke()
-    root.update()
-    after = [w for w in root.winfo_children()
-             if isinstance(w, tk.Toplevel)]
-    check("Overlay click opens the overlay or reports its state",
-          len(after) > before
-          or app._status_var.get() != status_before)
-    _close_toplevels(root)
-    _find(app._bottom_frame, "TButton", "Processes")[0].invoke()
-    root.update()
-    procs = [w for w in root.winfo_children()
-             if isinstance(w, tk.Toplevel)]
-    check("Processes click opens the processes window",
-          len(procs) == 1)
     _close_toplevels(root)
 
     # Smaller windows: the bars stay pinned and visible.
@@ -266,10 +245,9 @@ def main():
         root.geometry("1180x980")
         root.update()
         _check_bar(root, win_app, style,
-                   ["Pause", "Clear history", "Start session", "Sessions",
-                    "Settings", "Overlay", "Mini Mode", "Processes",
+                   ["Pause", "Clear history", "Start session",
                     "Sensor details",
-                    "Detect", "Browse...", "Games", "Start FPS tracking"],
+                    "Detect", "Browse...", "Start FPS tracking"],
                    app_module)
         fps_btn = _find(win_app._bottom_frame, "TButton",
                         "Start FPS tracking")

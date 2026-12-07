@@ -1,33 +1,24 @@
-"""Uniform card grid + colour-coding tests for Raven Monitor (app.py).
+"""Grouped layout tests for Raven Monitor (app.py).
 
-Two things changed at once, and both are locked in here:
+The tight 15-card grid is gone. The readings now live in
+spacious groups, modelled on the Radiograph reference:
 
-1. Uniform boxes. The grid used to be uneven: rows of 4, 4, 4
-   and 3 cards (so Disk / Network were a third of the window
-   wide) plus an FPS row of 5 narrower cards. Now the 15
-   non-FPS cards sit on one 4-column grid (one uniform group,
-   so every column is the same width) and the FPS cards sit in
-   their own row of five, the same height as the main cards.
-   15 cards do not fill 4x4, so the last cell (bottom-right)
-   stays empty — there is no 16th metric to put in it. A
-   5-column grid for all 20 cards was ruled out first: the
-   longest values ("17.00 MB/s / 221.2 KB/s" is 221 px at
-   14 pt bold) need ~223 px of card, and a 5-column card at
-   1024x768 is only ~187 px wide — values would have had to
-   shrink or lose half their meaning.
+* Top row, three groups across — CPU (usage, temp, clock,
+  cores, core temp), GPU (usage, temp, hotspot, VRAM, clock,
+  power, fan) and Memory (a RAM donut: ring + % in the middle,
+  used / total underneath).
+* Bottom row — System (disk, network) and, on Windows only,
+  FPS (now, average, 1% low, 0.1% low, frame time).
 
-2. Colour-coding. Each card's group is obvious from a 4 px
-   strip down its left edge, full card height, plus its label
-   tinted in the same colour (values stay white): CPU cards
-   emerald, GPU cards teal, system cards (RAM / disk /
-   network) purple, FPS cards green — with temperatures
-   keeping their red / amber / orange warning colours inside
-   their group, so a hot sensor still looks hot. (The strip
-   fills the frame inside its 1 px border, so it measures
-   2 px shorter than the frame itself.) The overlay
-   boxes and Mini Mode cells use the same map (see
-   overlay.METRIC_COLOURS), so a metric shows the same colour
-   everywhere.
+Each row is a muted label on the left, a bold value on the
+right, and a thin soft-green bar underneath (the theme's one
+accent — in Graphite there is no per-group colour-coding at
+all: no strips, no tinted labels). Nothing was removed: every
+value the old grid showed is still shown, in the same order
+inside its group, with the same N/A explanations underneath
+when a reading is missing. CPU rows also carry a per-core
+detail line (the individual core values behind the avg/max
+summary).
 
 Needs a display; skipped without one. Run under Xvfb:
 
@@ -61,14 +52,14 @@ def skip(name):
     print(f"  skip — {name} (no display)")
 
 
-# Longest realistic value per card: the ones that used to risk
+# Longest realistic value per row: the ones that used to risk
 # clipping at the right edge, plus the true worst cases (a full
 # disk, a full RAM stick, all cores at 100%).
 LONGEST_VALUES = {
     "cpu": "100.0 %",
     "cpu_temp": "100 °C",
     "cpu_clock": "4.60 GHz",
-    "cpu_cores": "avg 100 % • max 100 %",
+    "cpu_cores": "avg 100% · max 100%",
     "cpu_core_temp": "100 °C (max)",
     "ram": "15.90 / 16.0 GB (99 %)",
     "gpu": "100.0 %",
@@ -87,22 +78,16 @@ LONGEST_VALUES = {
     "fps_frame": "99.9 ms",
 }
 
-# The group system, exactly as app.py's CARD_COLOURS states it.
-EXPECTED_GROUP_COLOURS = {
-    "cpu": "emerald", "cpu_temp": "red", "cpu_clock": "emerald",
-    "cpu_cores": "emerald", "cpu_core_temp": "red",
-    "ram": "purple",
-    "gpu": "teal", "gpu_temp": "amber", "gpu_hotspot": "orange",
-    "gpu_vram": "teal", "gpu_clock": "teal", "gpu_power": "amber",
-    "gpu_fan": "teal",
-    "disk": "purple", "net": "purple",
-    "fps_now": "green", "fps_avg": "green", "fps_low": "green",
-    "fps_low01": "green", "fps_frame": "green",
-}
-_GROUP_HEX = {
-    "emerald": "#34d399", "teal": "#2dd4bf", "purple": "#b57edc",
-    "green": "#3ddc84", "red": "#ff5c5c", "amber": "#ffb020",
-    "orange": "#ff8c42",
+# The groups, exactly as app.py builds them.
+EXPECTED_GROUPS = {
+    "cpu": ["cpu", "cpu_temp", "cpu_clock", "cpu_cores",
+            "cpu_core_temp"],
+    "gpu": ["gpu", "gpu_temp", "gpu_hotspot", "gpu_vram",
+            "gpu_clock", "gpu_power", "gpu_fan"],
+    "ram": ["ram"],
+    "system": ["disk", "net"],
+    "fps": ["fps_now", "fps_avg", "fps_low", "fps_low01",
+            "fps_frame"],
 }
 
 import raven_monitor.app as app_mod  # noqa: E402
@@ -111,14 +96,14 @@ from raven_monitor.fps import FPS_SUPPORTED  # noqa: E402
 
 
 def _full_sample() -> Sample:
-    """A sample where every card has a real value: no N/A notes.
+    """A sample where every row has a real value: no N/A notes.
 
     The app's own first tick runs on this VM's real sensors
-    (no CPU temp, no GPU here), so several cards start out N/A
+    (no CPU temp, no GPU here), so several rows start out N/A
     with their explanation lines packed in — heights measured
     after that would include the note lines. Feeding a full
     sample first makes the compactness checks measure the
-    cards themselves, not the notes.
+    rows themselves, not the notes.
     """
     return Sample(
         timestamp=1000.0, cpu_percent=33.0, cpu_temp_c=59.0,
@@ -135,10 +120,10 @@ def _full_sample() -> Sample:
 
 
 def _na_sample() -> Sample:
-    """A sample where the explainable cards read N/A.
+    """A sample where the explainable rows read N/A.
 
     CPU temp and per-core temps have no sensor here, the GPU
-    is absent entirely (so every GPU card is N/A), and the
+    is absent entirely (so every GPU row is N/A), and the
     vendor is unknown — the reasons must still be the honest
     ones, never a guess.
     """
@@ -156,17 +141,21 @@ def _na_sample() -> Sample:
                   cpu_core_temps=(), gpu_hotspot_c=None)
 
 # -- headless: the layout constants themselves ----------------------------
-# (Grid widths, strip size and heights are asserted on the live
-# widgets below — they cannot be read from constants alone.)
 
-check("card value font is 14 pt bold (compact, still dominant)",
+check("row value font is 14 pt bold (still dominant)",
       app_mod.VALUE_FONT[1] == 14 and "bold" in app_mod.VALUE_FONT)
-check("card group colours are the documented groups",
-      all(app_mod.CARD_COLOURS.get(key) == _GROUP_HEX[group]
-          for key, group in EXPECTED_GROUP_COLOURS.items()))
 check("every card key has a group colour",
-      set(EXPECTED_GROUP_COLOURS)
+      set(EXPECTED_GROUPS["cpu"] + EXPECTED_GROUPS["gpu"]
+          + EXPECTED_GROUPS["ram"] + EXPECTED_GROUPS["system"]
+          + EXPECTED_GROUPS["fps"])
       <= set(app_mod.CARD_COLOURS))
+check("disk and network rows have no bar (no 0-100% scale)",
+      "disk" not in app_mod.RavenMonitorApp._BAR_KEYS
+      and "net" not in app_mod.RavenMonitorApp._BAR_KEYS)
+check("every row but RAM has a bar (RAM is the donut)",
+      all(key in app_mod.RavenMonitorApp._BAR_KEYS
+          for key in EXPECTED_GROUPS["cpu"] + EXPECTED_GROUPS["gpu"]
+          + EXPECTED_GROUPS["fps"]))
 
 # -- display: live widgets -------------------------------------------------
 
@@ -178,227 +167,193 @@ except Exception:
     _root = None
 
 if _root is None:
-    skip("main grid holds 15 cards in display order; FPS row holds 5")
-    skip("main grid is 4 uniform columns")
-    skip("all main cards are the same width and height")
-    skip("all FPS cards are the same width, and the same height as main cards")
-    skip("the 16th grid cell (bottom-right) stays empty")
-    skip("card grid sits above the charts in the scroll area")
-    skip("FPS row sits between the grid and the charts")
-    skip("hiding all cards collapses the grid, and re-showing"
-         " keeps it above the charts")
-    skip("cards are compact (height at most 64 px at 1180x980)")
-    skip("card gaps are 4 px on every side")
-    skip("colour strip is a 4 px full-height left edge in the group colour")
-    skip("card label is tinted in the group colour, value stays white")
-    skip("longest values fit inside their cards at 1180x980")
-    skip("longest values fit inside their cards at 1280x800")
-    skip("longest values fit inside their cards at 1024x768")
+    skip("groups hold every metric, in the documented order")
+    skip("groups sit above the charts in the scroll area")
+    skip("top row is CPU / GPU / Memory, bottom row System / FPS")
+    skip("groups in a row are the same width")
+    skip("every row has a label, a value and a bar (except disk/net)")
+    skip("no colour strip anywhere in the new look")
+    skip("row labels are muted, values stay in body text")
+    skip("row bars are the soft-green accent")
+    skip("bar widths follow the readings")
+    skip("RAM donut shows the used percentage")
+    skip("per-core detail lines list every core")
+    skip("rows are spacious (at least 50 px tall)")
+    skip("longest values fit inside their rows at 1400x980")
+    skip("longest values fit inside their rows at 1180x980")
+    skip("longest values fit inside their rows at 1024x768")
     skip("N/A CPU temp explains itself (no sensor on Linux)")
     skip("N/A GPU hotspot explains itself (no GPU here)")
     skip("N/A per-core temp explains itself")
-    skip("a card with a real value shows no explanation line")
-    skip("a card with a note grows by exactly the one line")
-    skip("N/A explanation lines fit inside their cards at 1024x768")
+    skip("a row with a real value shows no explanation line")
+    skip("a row with a note grows by exactly the one line")
+    skip("N/A explanation lines fit inside their rows at 1024x768")
+    skip("hiding one row leaves its group standing")
+    skip("hiding a whole group removes it, and the rest reflow")
+    skip("hiding all rows collapses the groups area")
 else:
-    _root.geometry("1180x980")
+    _root.geometry("1400x980")
     _app = app_mod.RavenMonitorApp(_root)
+    # The saved config in this working copy may name another
+    # theme; the grouped look is asserted in Graphite, the
+    # default.
+    _app._apply_theme("Graphite")
     _root.update()
     _root.update_idletasks()
-    # Full values first (see _full_sample): the compactness and
-    # uniformity checks measure the cards, not the N/A notes.
     _app._update_cards(_full_sample())
     _root.update_idletasks()
 
-    check("main grid holds 15 cards in display order; FPS row holds 5",
-          len(_app._card_order) == 15
+    _expected_rows = dict(EXPECTED_GROUPS)
+    if not FPS_SUPPORTED:
+        _expected_rows.pop("fps")
+    check("groups hold every metric, in the documented order",
+          _app._group_rows == _expected_rows
+          and len(_app._card_order) == 15
           and set(_app._card_order)
           == set(_app._card_frames) - set(_app._fps_keys)
           and (len(_app._fps_keys) == 5 if FPS_SUPPORTED
-               else len(_app._fps_keys) == 0))
+               else len(_app._fps_keys) == 0
+               and _app._fps_row is None))
+    check("every metric key has a row frame, a value and a note",
+          all(key in _app._card_frames
+              and key in _app._card_vars
+              and key in _app._card_notes
+              for group in _expected_rows.values() for key in group))
 
-    _grid = _app._cards_grid
-    check("main grid is 4 uniform columns",
-          _grid is not None
-          and all(_grid.columnconfigure(c)["uniform"] == "cards"
-                  and _grid.columnconfigure(c)["weight"] == 1
-                  for c in range(4)))
-
-    _main_frames = [_app._card_frames[k] for k in _app._card_order]
-    _main_widths = [f.winfo_width() for f in _main_frames]
-    _main_heights = [f.winfo_height() for f in _main_frames]
-    check("all main cards are the same width and height",
-          max(_main_widths) - min(_main_widths) <= 1
-          and max(_main_heights) - min(_main_heights) <= 1)
-
-    if FPS_SUPPORTED:
-        _fps_frames = [_app._card_frames[k] for k in _app._fps_keys]
-        _fps_widths = [f.winfo_width() for f in _fps_frames]
-        _fps_heights = [f.winfo_height() for f in _fps_frames]
-        check("all FPS cards are the same width, and the same height"
-              " as main cards",
-              max(_fps_widths) - min(_fps_widths) <= 1
-              and max(_fps_heights) - min(_fps_heights) <= 1
-              and abs(_fps_heights[0] - _main_heights[0]) <= 1)
-    else:
-        check("all FPS cards are the same width, and the same height"
-              " as main cards", True)
-
-    # 15 cards in 4 columns: rows 0-2 full, row 3 has 3 cards.
-    check("the 16th grid cell (bottom-right) stays empty",
-          len(_grid.grid_slaves()) == 15
-          and _grid.grid_slaves(row=3, column=3) == []
-          and len(_grid.grid_slaves(row=3)) == 3)
-
-    # Regression: the grid used to be packed by
-    # _apply_visibility, which runs after the charts are built —
-    # so the whole grid landed below the charts and the cards
-    # were invisible until scrolled to. It is packed in
-    # _build_cards now, before the charts exist.
     _slaves = _app._scroll_inner.pack_slaves()
     _charts_widget = _app._canvas_widget or _app._charts_placeholder
-    check("card grid sits above the charts in the scroll area",
-          _slaves.index(_app._cards_grid)
+    check("groups sit above the charts in the scroll area",
+          _slaves.index(_app._groups_frame)
           < _slaves.index(_charts_widget))
+    check("groups sit below the overview",
+          _slaves.index(_app._overview_frame)
+          < _slaves.index(_app._groups_frame))
+
+    _top_widths = [_app._group_frames[k].winfo_width()
+                   for k in ("cpu", "gpu", "ram")]
+    check("top row is CPU / GPU / Memory, all the same width",
+          max(_top_widths) - min(_top_widths) <= 2)
     if FPS_SUPPORTED:
-        check("FPS row sits between the grid and the charts",
-              _slaves.index(_app._cards_grid)
-              < _slaves.index(_app._fps_row)
-              < _slaves.index(_charts_widget))
+        _bot_widths = [_app._group_frames[k].winfo_width()
+                       for k in ("system", "fps")]
+        check("bottom row is System / FPS, both the same width",
+              max(_bot_widths) - min(_bot_widths) <= 2)
     else:
-        check("FPS row sits between the grid and the charts",
-              _app._fps_row is None)
-    # Hiding every main card forces the grid to 1 px tall — a
-    # grid-managed frame does not shrink on its own when its
-    # slaves are forgotten — and showing them again puts it
-    # back above the charts. It never jumps below them.
-    for _key in _app._card_order:
-        _app._visibility[_key] = False
-    _app._apply_visibility(save=False)
-    _root.update_idletasks()
-    _grid_h = _app._cards_grid.winfo_height()
-    for _key in _app._card_order:
-        _app._visibility[_key] = True
-    _app._apply_visibility(save=False)
-    _root.update_idletasks()
-    _slaves = _app._scroll_inner.pack_slaves()
-    check("hiding all cards collapses the grid, and re-showing"
-          " keeps it above the charts",
-          _grid_h <= 2
-          and _slaves.index(_app._cards_grid)
-          < _slaves.index(
-              _app._canvas_widget or _app._charts_placeholder))
+        check("bottom row is System / FPS, both the same width",
+              _app._group_frames["system"].winfo_width() > 500)
 
-    # Height: the old cards were segment/bar 3 px + 12 px above the
-    # label + the 9 pt label + 2 px + the 15 pt value + 12 px
-    # below it + the 1 px border each side. The compact cards cut
-    # the top padding to 8, the bottom padding to 8 and the value
-    # to 14 pt, saving ~10 px per card on any platform — assert
-    # at least 8 px, measured against the same fonts, so the
-    # check holds on Segoe UI (Windows) and DejaVu Sans (this VM).
-    _sample = next(iter(_app._card_frames.values()))
-    _content = _sample.winfo_children()[1]
-    _title_h = _content.winfo_children()[0].winfo_reqheight()
-    _probe = tk.Label(_root, text="100.0 %",
-                      font=("Segoe UI", 15, "bold"))
-    _old_height = 3 + 12 + _title_h + 2 + _probe.winfo_reqheight() \
-        + 12 + 2
-    check("cards are at least 8 px shorter than the old layout",
-          _main_heights and max(_main_heights) <= _old_height - 8)
+    def _row_parts(frame):
+        """(top line, title label, value label) for a row frame."""
+        _top = frame.winfo_children()[0]
+        _title, _value = _top.winfo_children()[:2]
+        return _top, _title, _value
 
-    # The compactness levers themselves, exactly: the strip is
-    # 4 px, the text sits 8 px inside the content area (so the
-    # value has the same room the old 12 px padding gave it),
-    # 8 px above the label, 2 px between label and value and
-    # 8 px below the value.
-    def _parts(frame):
-        """(strip, title label, value label) for a card frame.
-
-        The content frame also holds the N/A note label (third
-        child, packed only when the card has something to
-        explain), so only the first two children are unpacked.
-        """
-        _strip, _content = frame.winfo_children()
-        _title, _value = _content.winfo_children()[:2]
-        return _strip, _title, _value
-
-    _pads_ok = True
-    for _frame in _app._card_frames.values():
-        _strip, _title, _value = _parts(_frame)
-        if (_title.pack_info()["padx"] != 8
-                or tuple(_title.pack_info()["pady"]) != (8, 0)
-                or _value.pack_info()["padx"] != 8
-                or tuple(_value.pack_info()["pady"]) != (2, 8)):
-            _pads_ok = False
-    check("card inner padding is 8 px sides, 8 above, 8 below",
-          _pads_ok)
-
-    check("card gaps are 4 px on every side",
-          all(frame.grid_info()["padx"] == 4
-              and frame.grid_info()["pady"] == 4
-              for frame in _main_frames)
-          and (all(frame.pack_info()["padx"] == 4
-                   and frame.pack_info()["pady"] == 4
-                   for frame in
-                   [_app._card_frames[k] for k in _app._fps_keys])
-               if FPS_SUPPORTED else True))
-
-    _strips_ok = True
+    _no_strip = True
     _labels_ok = True
+    _bars_ok = True
     for _key, _frame in _app._card_frames.items():
-        _strip, _title, _value = _parts(_frame)
-        _colour = app_mod.CARD_COLOURS.get(_key, app_mod.ACCENT)
-        if (_strip.winfo_class() != "Frame"
-                or _strip.winfo_reqwidth() != 4
-                or _strip.winfo_height() != _frame.winfo_height() - 2
-                or str(_strip.cget("bg")) != _colour):
-            _strips_ok = False
-        if (str(_title.cget("fg")) != _colour
+        if _key == "ram":
+            continue
+        for _child in _frame.winfo_children():
+            if (_child.winfo_class() == "Frame"
+                    and _child.winfo_reqwidth() == 4):
+                _no_strip = False
+        _top, _title, _value = _row_parts(_frame)
+        if (str(_title.cget("fg")) != app_mod.MUTED
                 or str(_value.cget("fg")) != app_mod.TEXT):
             _labels_ok = False
-    check("colour strip is a 4 px full-height left edge in the"
-          " group colour", _strips_ok)
-    check("card label is tinted in the group colour, value stays"
-          " white", _labels_ok)
+        if _key in app_mod.RavenMonitorApp._BAR_KEYS:
+            _fill = _app._card_bars.get(_key)
+            if (_fill is None
+                    or str(_fill.cget("bg")) != app_mod.ACCENT
+                    or str(_fill.master.cget("bg")) != app_mod.PANEL):
+                _bars_ok = False
+    check("no colour strip anywhere in the new look", _no_strip)
+    check("row labels are muted, values stay in body text",
+          _labels_ok)
+    check("row bars are the soft-green accent on a panel track",
+          _bars_ok)
+    check("disk and network rows have no bar widget",
+          "disk" not in _app._card_bars
+          and "net" not in _app._card_bars)
 
-    def _longest_values_fit(size_name):
-        """Every value label's text fits in its card at this size.
+    def _bar_frac(key):
+        return float(_app._card_bars[key].place_info()["relwidth"])
 
-        The label sits 8 px inside a content area that starts
-        after the 4 px strip, so its requested width must fit
-        in the card width minus 22 px — otherwise tkinter clips
-        the text at the card edge. The values are set directly
-        and only idle tasks are processed, so the 1 s tick
-        cannot overwrite them before measuring.
+    check("bar widths follow the readings",
+          abs(_bar_frac("cpu") - 0.33) < 0.02
+          and abs(_bar_frac("cpu_temp") - 0.59) < 0.02
+          and abs(_bar_frac("gpu") - 0.856) < 0.02
+          and abs(_bar_frac("gpu_vram") - 5300 / 8192) < 0.02
+          and abs(_bar_frac("gpu_power") - 134 / 500) < 0.02)
+    # RAM is the donut, not a bar row: the ring's centre number
+    # and the caption under it carry the same reading.
+    check("RAM donut shows the used percentage",
+          _app._ram_donut_canvas is not None
+          and _app._ram_donut_var is not None
+          and _app._ram_donut_var.get() == "52 %"
+          and _app._card_vars["ram"].get()
+          == "8.40 / 16.0 GB (52 %)")
+    check("per-core detail lines list every core",
+          _app._core_detail_labels["cpu_cores"].winfo_ismapped()
+          and "Core 0: 50%" in str(
+              _app._core_detail_labels["cpu_cores"].cget("text"))
+          and "Core 3: 20%" in str(
+              _app._core_detail_labels["cpu_cores"].cget("text"))
+          and _app._core_detail_labels["cpu_core_temp"].winfo_ismapped()
+          and "Core 0: 63 °C" in str(
+              _app._core_detail_labels["cpu_core_temp"].cget("text")))
+    _row_heights = [_app._card_frames[k].winfo_height()
+                    for k in _app._card_order if k != "ram"]
+    check("rows are spacious (at least 50 px tall)",
+          _row_heights and min(_row_heights) >= 50)
+
+    def _longest_values_fit():
+        """Every value label's text fits in its row at this size.
+
+        A row holds its label left and its value right with
+        12 px padding each side, so the two requested widths
+        must fit in the row width minus 24 px. The RAM caption
+        is centred under the donut, so it is measured alone.
         """
         for _key, _value in LONGEST_VALUES.items():
             if _key in _app._card_vars:
                 _app._card_vars[_key].set(_value)
         _root.update_idletasks()
         for _key, _frame in _app._card_frames.items():
-            _strip, _title, _value_label = _parts(_frame)
-            if (_value_label.winfo_reqwidth()
-                    > _frame.winfo_width() - 22):
+            if _key == "ram":
+                _caption = _frame.winfo_children()[1]
+                if (_caption.winfo_reqwidth()
+                        > _frame.winfo_width() - 24):
+                    return False, _key
+                continue
+            _top, _title, _value_label = _row_parts(_frame)
+            if (_title.winfo_reqwidth()
+                    + _value_label.winfo_reqwidth()
+                    > _frame.winfo_width() - 24):
                 return False, _key
         return True, None
 
-    _ok, _bad = _longest_values_fit("1180x980")
-    check("longest values fit inside their cards at 1180x980",
+    _ok, _bad = _longest_values_fit()
+    check("longest values fit inside their rows at 1400x980",
           _ok)
-    _root.geometry("1280x800")
+    _root.geometry("1180x980")
     _root.update_idletasks()
-    _ok, _bad = _longest_values_fit("1280x800")
-    check("longest values fit inside their cards at 1280x800",
+    _ok, _bad = _longest_values_fit()
+    check("longest values fit inside their rows at 1180x980",
           _ok)
     _root.geometry("1024x768")
     _root.update_idletasks()
-    _ok, _bad = _longest_values_fit("1024x768")
-    check("longest values fit inside their cards at 1024x768",
+    _ok, _bad = _longest_values_fit()
+    check("longest values fit inside their rows at 1024x768",
           _ok)
-    # N/A explanations: a card that reads N/A shows its reason
-    # in small muted text under the value; a card with a real
+    # N/A explanations: a row that reads N/A shows its reason
+    # in small muted text under the value; a row with a real
     # value shows nothing extra. The reasons are the honest ones
     # for this machine (Linux VM, no GPU, no CPU sensor).
+    _row_heights_before = {
+        k: _app._card_frames[k].winfo_height()
+        for k in _app._card_order}
     _app._update_cards(_na_sample())
     _root.update_idletasks()
     _note = _app._card_notes["cpu_temp"]
@@ -418,18 +373,16 @@ else:
           and _note.winfo_ismapped()
           and str(_note.cget("text")) == "Not exposed on this setup")
     _note = _app._card_notes["cpu"]
-    check("a card with a real value shows no explanation line",
+    check("a row with a real value shows no explanation line",
           _app._card_vars["cpu"].get() != "N/A"
           and not _note.winfo_ismapped())
-    # A note grows its card by exactly the one line (note height
-    # + 6 px bottom padding): the first row holds the N/A CPU
-    # temp, so it grows by that much against the full-sample
-    # heights measured at the start.
-    _cpu_frame = _app._card_frames["cpu"]
+    # A note grows its row by exactly the one line (note height
+    # + 8 px bottom padding).
     _note_h = _app._card_notes["cpu_temp"].winfo_reqheight()
-    check("a card with a note grows by exactly the one line",
-          _cpu_frame.winfo_height() == _main_heights[0] + _note_h + 6)
-    # The note text fits inside its card at the smallest size.
+    check("a row with a note grows by exactly the one line",
+          _app._card_frames["cpu_temp"].winfo_height()
+          == _row_heights_before["cpu_temp"] + _note_h + 8)
+    # The note text fits inside its row at the smallest size.
     _root.geometry("1024x768")
     _root.update_idletasks()
     _notes_fit = True
@@ -437,10 +390,50 @@ else:
         _note_label = _app._card_notes[_key]
         if _note_label.winfo_ismapped() and (
                 _note_label.winfo_reqwidth()
-                > _frame.winfo_width() - 22):
+                > _frame.winfo_width() - 24):
             _notes_fit = False
-    check("N/A explanation lines fit inside their cards at 1024x768",
+    check("N/A explanation lines fit inside their rows at 1024x768",
           _notes_fit)
+    # Visibility: hiding one row leaves its group standing;
+    # hiding a whole group removes it and the rest reflow;
+    # hiding everything collapses the groups area, and
+    # re-showing puts it back above the charts.
+    _app._update_cards(_full_sample())
+    _root.update_idletasks()
+    _app._visibility["gpu_fan"] = False
+    _app._apply_visibility(save=False)
+    _root.update_idletasks()
+    check("hiding one row leaves its group standing",
+          _app._group_frames["gpu"].winfo_ismapped()
+          and not _app._card_frames["gpu_fan"].winfo_ismapped()
+          and _app._card_frames["gpu_temp"].winfo_ismapped())
+    _app._visibility["gpu_fan"] = True
+    for _key in _expected_rows["gpu"]:
+        _app._visibility[_key] = False
+    _app._apply_visibility(save=False)
+    _root.update_idletasks()
+    check("hiding a whole group removes it, and the rest reflow",
+          not _app._group_frames["gpu"].winfo_ismapped()
+          and _app._group_frames["cpu"].winfo_ismapped()
+          and _app._group_frames["ram"].winfo_ismapped())
+    for _key in _expected_rows["gpu"]:
+        _app._visibility[_key] = True
+    for _key in _app._card_order:
+        _app._visibility[_key] = False
+    _app._apply_visibility(save=False)
+    _root.update_idletasks()
+    _groups_h = _app._groups_frame.winfo_height()
+    for _key in _app._card_order:
+        _app._visibility[_key] = True
+    _app._apply_visibility(save=False)
+    _root.update_idletasks()
+    _slaves = _app._scroll_inner.pack_slaves()
+    check("hiding all rows collapses the groups area, and"
+          " re-showing keeps it above the charts",
+          _groups_h <= 20
+          and _slaves.index(_app._groups_frame)
+          < _slaves.index(
+              _app._canvas_widget or _app._charts_placeholder))
     _root.destroy()
 
 print(f"\n{PASSED} checks passed, {SKIPPED} skipped, 0 failed.")

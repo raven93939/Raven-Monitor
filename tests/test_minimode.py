@@ -287,6 +287,33 @@ def main():
           mini_manager._hotkey_id == 9002)
     check("the two managers are independent objects",
           overlay_manager is not mini_manager)
+    # The Mini Mode manager must validate against the Mini Mode
+    # list (v2.0.0): start() once used the overlay default, so
+    # every Mini Mode key was rejected as "not a supported
+    # shortcut" and the shortcut never registered on Windows.
+    # Simulating Windows here (platform patched, RegisterHotKey
+    # unreachable on Linux) must get past parsing — the failure
+    # is then at registration, not at "not a supported shortcut".
+    import raven_monitor.hotkey as hotkey_mod
+    _real_system = hotkey_mod.platform.system
+    hotkey_mod.platform.system = lambda: "Windows"
+    try:
+        _mini = HotkeyManager(DEFAULT_MINI_HOTKEY, lambda: None,
+                              hotkey_id=9002,
+                              choices=MINI_HOTKEY_CHOICES)
+        check("Mini Mode manager validates against its own list",
+              _mini._choices == MINI_HOTKEY_CHOICES)
+        _ok, _reason = _mini.start()
+        check("Mini Mode start() gets past parsing on Windows",
+              _ok is False and _reason is not None
+              and "not a supported shortcut" not in _reason)
+        _wrong = HotkeyManager(DEFAULT_MINI_HOTKEY, lambda: None)
+        _ok, _reason = _wrong.start()
+        check("a Mini Mode key is still rejected by the overlay list",
+              _ok is False and _reason is not None
+              and "not a supported shortcut" in _reason)
+    finally:
+        hotkey_mod.platform.system = _real_system
     if sys.platform != "win32":
         check("Mini Mode manager reports unavailable off Windows",
               mini_manager.available is False)

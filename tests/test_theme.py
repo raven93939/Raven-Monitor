@@ -1,12 +1,14 @@
 """Theme tests for Raven Monitor's colour schemes (app.py,
 overlay.py, minimode.py, share.py, tray.py, themes.py).
 
-Four schemes from one table (themes.py): Emerald is the
-default — three depths of dark green-tinted charcoal
-(background #0b1210 < panel #121c18 < card #1a2b24) with an
-emerald accent #34d399 and a lighter emerald #6ee7b7 as its
-second tone. Sky is the original sky-blue-on-slate scheme.
-Violet is purple on near-black. Amber is warm gold on
+Five schemes from one table (themes.py): Graphite is the
+default — three depths of near-black grey
+(background #0a0a0b < panel #141416 < card #1e1e21) with a
+single soft-green accent #4ade80 and a lighter green #86efac
+as its second tone, and every group colour the accent itself
+(no colour-coding). Emerald is the green scheme the app
+shipped since v1.4.0. Sky is the original sky-blue-on-slate
+scheme. Violet is purple on near-black. Amber is warm gold on
 charcoal. Every theme is checked the same way: palette order,
 readable contrast (WCAG ratios, not just "lighter than") and
 distinct chart colours — and switching themes via
@@ -93,11 +95,11 @@ import raven_monitor.overlay as overlay_mod  # noqa: E402
 import raven_monitor.share as share_mod  # noqa: E402
 import raven_monitor.themes as themes_mod  # noqa: E402
 
-check("four themes exist: Emerald, Sky, Violet, Amber",
+check("five themes exist: Graphite, Emerald, Sky, Violet, Amber",
       themes_mod.theme_names()
-      == ("Emerald", "Sky", "Violet", "Amber"))
-check("Emerald is the default theme",
-      themes_mod.DEFAULT_THEME == "Emerald")
+      == ("Graphite", "Emerald", "Sky", "Violet", "Amber"))
+check("Graphite is the default theme",
+      themes_mod.DEFAULT_THEME == "Graphite")
 check("every theme validates (shape, order, contrast)",
       all(themes_mod.validate_theme(name, theme) == []
           for name, theme in themes_mod.THEMES.items()))
@@ -121,50 +123,54 @@ for _name, _theme in themes_mod.THEMES.items():
           " text on the card",
           all(_contrast(colour, _theme["card"]) >= 4.5
               for colour in set(_theme["card_colours"].values())))
-check("an unknown theme name falls back to Emerald",
-      themes_mod.get_theme("No such theme") is themes_mod.THEMES["Emerald"])
-check("the app starts on the default theme (Emerald)",
-      app_mod.THEME_NAME == "Emerald"
-      and app_mod.BG == "#0b1210" and app_mod.PANEL == "#121c18"
-      and app_mod.CARD == "#1a2b24")
-check("the app's accent is emerald #34d399 with a lighter"
-      " emerald second tone",
-      app_mod.ACCENT == "#34d399"
-      and app_mod.ACCENT_LIGHT == "#6ee7b7")
-check("text and muted match the emerald scheme",
-      app_mod.TEXT == "#e8f0ec" and app_mod.MUTED == "#93a89e")
+check("an unknown theme name falls back to Graphite",
+      themes_mod.get_theme("No such theme") is themes_mod.THEMES["Graphite"])
+check("the app starts on the default theme (Graphite)",
+      app_mod.THEME_NAME == "Graphite"
+      and app_mod.BG == "#0a0a0b" and app_mod.PANEL == "#141416"
+      and app_mod.CARD == "#1e1e21")
+check("the app's accent is soft green #4ade80 with a lighter"
+      " green second tone",
+      app_mod.ACCENT == "#4ade80"
+      and app_mod.ACCENT_LIGHT == "#86efac")
+check("text and muted match the graphite scheme",
+      app_mod.TEXT == "#e8e8ea" and app_mod.MUTED == "#9a9aa0")
 check("palette is three depths: BG < PANEL < CARD",
       _luminance(app_mod.BG) < _luminance(app_mod.PANEL)
       < _luminance(app_mod.CARD))
 check("card hover is lighter than the card",
       _luminance(app_mod.CARD) < _luminance(app_mod.CARD_HOVER))
-check("GPU chart uses teal, not the emerald accent or bright green",
+check("GPU chart uses a lighter green, not the accent itself",
       dict((key, colour) for key, _t, _u, colour, _m
-           in app_mod.CHARTS)["gpu_util_percent"] == app_mod.TEAL)
+           in app_mod.CHARTS)["gpu_util_percent"] == "#86efac")
 check("title font is 18 pt bold",
       app_mod.TITLE_FONT[1] == 18 and "bold" in app_mod.TITLE_FONT)
 check("card value font is 14 pt bold",
       app_mod.VALUE_FONT[1] == 14 and "bold" in app_mod.VALUE_FONT)
 check("subtitle font is 9 pt",
       app_mod.SUBTITLE_FONT[1] == 9)
-check("card group colours are the documented groups: CPU emerald,"
+check("Graphite has no group colour-coding: every group colour"
+      " is the one soft-green accent",
+      all(colour == app_mod.ACCENT
+          for colour in app_mod.CARD_COLOURS.values()))
+check("Emerald keeps the documented groups: CPU emerald,"
       " GPU teal, system purple, FPS green, temps red / amber / orange",
-      app_mod.CARD_COLOURS.get("cpu") == app_mod.ACCENT
-      and app_mod.CARD_COLOURS.get("cpu_clock") == app_mod.ACCENT
-      and app_mod.CARD_COLOURS.get("cpu_cores") == app_mod.ACCENT
-      and app_mod.CARD_COLOURS.get("cpu_temp") == "#ff5c5c"
-      and app_mod.CARD_COLOURS.get("cpu_core_temp") == "#ff5c5c"
-      and app_mod.CARD_COLOURS.get("gpu") == app_mod.TEAL
-      and app_mod.CARD_COLOURS.get("gpu_vram") == app_mod.TEAL
-      and app_mod.CARD_COLOURS.get("gpu_clock") == app_mod.TEAL
-      and app_mod.CARD_COLOURS.get("gpu_fan") == app_mod.TEAL
-      and app_mod.CARD_COLOURS.get("gpu_temp") == "#ffb020"
-      and app_mod.CARD_COLOURS.get("gpu_power") == "#ffb020"
-      and app_mod.CARD_COLOURS.get("gpu_hotspot") == "#ff8c42"
-      and app_mod.CARD_COLOURS.get("ram") == app_mod.PURPLE
-      and app_mod.CARD_COLOURS.get("disk") == app_mod.PURPLE
-      and app_mod.CARD_COLOURS.get("net") == app_mod.PURPLE
-      and all(app_mod.CARD_COLOURS.get(k) == app_mod.GREEN
+      themes_mod.THEMES["Emerald"]["card_colours"]["cpu"] == "#34d399"
+      and themes_mod.THEMES["Emerald"]["card_colours"]["cpu_clock"] == "#34d399"
+      and themes_mod.THEMES["Emerald"]["card_colours"]["cpu_cores"] == "#34d399"
+      and themes_mod.THEMES["Emerald"]["card_colours"]["cpu_temp"] == "#ff5c5c"
+      and themes_mod.THEMES["Emerald"]["card_colours"]["cpu_core_temp"] == "#ff5c5c"
+      and themes_mod.THEMES["Emerald"]["card_colours"]["gpu"] == app_mod.TEAL
+      and themes_mod.THEMES["Emerald"]["card_colours"]["gpu_vram"] == app_mod.TEAL
+      and themes_mod.THEMES["Emerald"]["card_colours"]["gpu_clock"] == app_mod.TEAL
+      and themes_mod.THEMES["Emerald"]["card_colours"]["gpu_fan"] == app_mod.TEAL
+      and themes_mod.THEMES["Emerald"]["card_colours"]["gpu_temp"] == "#ffb020"
+      and themes_mod.THEMES["Emerald"]["card_colours"]["gpu_power"] == "#ffb020"
+      and themes_mod.THEMES["Emerald"]["card_colours"]["gpu_hotspot"] == "#ff8c42"
+      and themes_mod.THEMES["Emerald"]["card_colours"]["ram"] == app_mod.PURPLE
+      and themes_mod.THEMES["Emerald"]["card_colours"]["disk"] == app_mod.PURPLE
+      and themes_mod.THEMES["Emerald"]["card_colours"]["net"] == app_mod.PURPLE
+      and all(themes_mod.THEMES["Emerald"]["card_colours"][k] == app_mod.GREEN
               for k in ("fps_now", "fps_avg", "fps_low",
                         "fps_low01", "fps_frame")))
 check("overlay metric colours match the app's card colours",
@@ -201,7 +207,7 @@ check("share card palette is in step with the app",
 
 # -- headless: switching themes moves every module together ---------------
 
-for _name in ("Sky", "Violet", "Amber"):
+for _name in ("Emerald", "Sky", "Violet", "Amber"):
     _resolved = app_mod.apply_theme(_name)
     _theme = themes_mod.THEMES[_name]
     # On Linux the FPS charts are not in CHARTS at all, so the
@@ -231,15 +237,15 @@ for _name in ("Sky", "Violet", "Amber"):
           and all(overlay_mod.METRIC_COLOURS.get(key) == colour
                   for key, colour in _theme["card_colours"].items()
                   if key in overlay_mod.METRIC_COLOURS))
-check("apply_theme back to Emerald restores the default scheme",
-      app_mod.apply_theme("Emerald") == "Emerald"
-      and app_mod.BG == "#0b1210" and app_mod.ACCENT == "#34d399"
-      and overlay_mod._BG == "#0b1210"
-      and minimode_mod._BG == "#0b1210"
-      and share_mod.BG == (11, 18, 16))
-check("apply_theme with an unknown name falls back to Emerald",
-      app_mod.apply_theme("Not a theme") == "Emerald"
-      and app_mod.THEME_NAME == "Emerald")
+check("apply_theme back to Graphite restores the default scheme",
+      app_mod.apply_theme("Graphite") == "Graphite"
+      and app_mod.BG == "#0a0a0b" and app_mod.ACCENT == "#4ade80"
+      and overlay_mod._BG == "#0a0a0b"
+      and minimode_mod._BG == "#0a0a0b"
+      and share_mod.BG == (10, 10, 11))
+check("apply_theme with an unknown name falls back to Graphite",
+      app_mod.apply_theme("Not a theme") == "Graphite"
+      and app_mod.THEME_NAME == "Graphite")
 
 # -- display: widgets and charts ------------------------------------------
 
@@ -251,10 +257,10 @@ except Exception:
     _root = None
 
 if _root is None:
-    skip("card frames use the card colour")
-    skip("card grid and FPS row are aligned to the 16 px edge")
-    skip("card title/value labels sit on the card colour")
-    skip("card strip is 4 px wide in the card's group colour")
+    skip("group rows use the card colour")
+    skip("groups container is aligned to the 16 px edge")
+    skip("row title/value labels sit on the card colour")
+    skip("row bar is the accent colour on a panel track")
     skip("header title uses the large title font")
     skip("header title uses the accent pair")
     skip("primary buttons use dark text on the accent fill")
@@ -268,26 +274,26 @@ else:
     _root.update()
     _root.update_idletasks()
 
-    _frame = next(iter(_app._card_frames.values()))
-    check("card frames use the card colour",
+    _frame = _app._card_frames["cpu"]
+    check("group rows use the card colour",
           _frame.cget("bg") == app_mod.CARD)
-    check("card grid and FPS row are aligned to the 16 px edge",
-          _app._cards_grid.pack_info()["padx"] == 16
-          and (_app._fps_row is None
-               or _app._fps_row.pack_info()["padx"] == 16))
-    _strip, _content = _frame.winfo_children()
-    _title = _content.winfo_children()[0]
-    _value = _content.winfo_children()[1]
-    check("card title/value labels sit on the card colour",
+    check("groups container is aligned to the 16 px edge",
+          _app._groups_frame.pack_info()["padx"] == 16)
+    _top = _frame.winfo_children()[0]
+    _title = _top.winfo_children()[0]
+    _value = _top.winfo_children()[1]
+    check("row title/value labels sit on the card colour",
           _title.cget("bg") == app_mod.CARD
           and _value.cget("bg") == app_mod.CARD)
-    check("card strip is 4 px wide in the card's group colour",
-          _strip.winfo_reqwidth() == 4
-          and str(_strip.cget("bg"))
-          == app_mod.CARD_COLOURS.get(
-              next(iter(_app._card_frames)), app_mod.ACCENT))
-    _header = next(w for w in _root.winfo_children()
-                   if w.winfo_class() == "Frame")
+    check("row bar is the accent colour on a panel track",
+          "cpu" in _app._card_bars
+          and str(_app._card_bars["cpu"].cget("bg")) == app_mod.ACCENT
+          and str(_app._card_bars["cpu"].master.cget("bg"))
+          == app_mod.PANEL)
+    # The header now lives inside the right-hand column
+    # (next to the sidebar), so use the app's own reference
+    # instead of "the first frame under root".
+    _header = _app._header_frame
     _title_labels = [w for w in _header.winfo_children()
                      if w.winfo_class() == "Label"
                      and str(w.cget("text")) in ("Raven", " Monitor")]
@@ -322,25 +328,25 @@ else:
           bool(_gridlines) and _gridlines[0].get_alpha() == 0.35)
 
     # Live switching: the whole window repaints in the new
-    # scheme (header, a card, the gradient bar) with no new
+    # scheme (header, a group row, the gradient bar) with no new
     # widgets left in the old colours, and switching back
-    # restores Emerald exactly.
+    # restores Graphite exactly.
     _app._apply_theme("Violet")
     _root.update()
     _root.update_idletasks()
     check("switching themes repaints the live window",
           _root.cget("bg") == "#0b0b10"
           and _app._card_frames["cpu"].cget("bg") == "#24242c"
-          and _app._card_frames["cpu"].winfo_children()[0].cget(
-              "bg") == "#a78bfa"
+          and str(_app._card_bars["cpu"].cget("bg")) == "#a78bfa"
           and ttk.Style().lookup(
               "BarPrimary.TButton", "foreground") == "#0b0b10")
-    _app._apply_theme("Emerald")
+    _app._apply_theme("Graphite")
     _root.update()
     _root.update_idletasks()
-    check("switching back restores the Emerald window",
-          _root.cget("bg") == "#0b1210"
-          and _app._card_frames["cpu"].cget("bg") == "#1a2b24")
+    check("switching back restores the Graphite window",
+          _root.cget("bg") == "#0a0a0b"
+          and _app._card_frames["cpu"].cget("bg") == "#1e1e21"
+          and str(_app._card_bars["cpu"].cget("bg")) == "#4ade80")
     _root.destroy()
 
 print(f"\n{PASSED} checks passed, {SKIPPED} skipped, 0 failed.")

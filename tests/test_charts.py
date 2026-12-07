@@ -125,7 +125,7 @@ def main():
 
     # -- chart rebuild must not leak Tk images (v1.3.1) ----------------
     # Every Customise-view toggle rebuilds the chart figure. Destroying
-    # the canvas widget and plt.close(fig) used to leave the canvas's
+    # the canvas widget used to leave the canvas's
     # Tk photo image (plus its figure and cached Agg renderer) behind
     # — matplotlib keeps discarded canvases alive via a root <Destroy>
     # binding — leaking ~13 MB per toggle with no plateau. The rebuild
@@ -161,6 +161,46 @@ def main():
         check("charts still render after rebuilds",
               len(_app.axes) == len(_app._visible_chart_keys)
               and _app.canvas is not None)
+        # Rebuilds must not leave stale canvas widgets behind
+        # (v2.0.0): cancelling matplotlib's pending idle draw
+        # from the wrong widget once left the old canvas's
+        # destroy failing with "can't delete Tcl command", so
+        # the dead widget stayed in the tree, swallowed by the
+        # rebuild's try/except — and on_close() then crashed.
+        check("rebuilds leave exactly one chart canvas widget",
+              len([w for w in _app._scroll_inner.winfo_children()
+                   if w.winfo_class() == "Canvas"]) == 1)
+        # Fills are reused across ticks (v2.0.0): _redraw_charts
+        # rewrites the vertices of the two PolyCollections created
+        # in _rebuild_charts instead of removing and recreating
+        # them with fill_between every tick (~5 ms/tick of object
+        # churn for the pixel-identical picture).
+        _fills_before = {k: list(v) for k, v in _app.fills.items()}
+        _app.times.append(1000.0)
+        _app.times.append(1001.0)
+        for _key in _app.history:
+            _app.history[_key].append(20.0)
+            _app.history[_key].append(25.0)
+        _app._redraw_charts()
+        _app._redraw_charts()
+        check("fills are the same objects across redraws",
+              all(_app.fills[k][i] is _fills_before[k][i]
+                  for k in _fills_before for i in range(2)))
+        check("fills are visible once points exist",
+              all(f.get_visible() for k in _app.fills
+                  for f in _app.fills[k]))
+        # A Configure event at the same size must not invalidate
+        # the cached chart background (v2.0.0): the startup layout
+        # flurry used to force a ~150 ms full draw per event, and
+        # _redraw_charts itself re-checks the figure size.
+        _bg = _app._chart_bg
+        check("a background is cached after redraws", _bg is not None)
+        _app._on_chart_canvas_configure(None)
+        check("same-size Configure keeps the cached background",
+              _app._chart_bg is _bg)
+        _root.update()
+        check("background survives the queued idle repaint",
+              _app._chart_bg is _bg)
         _app.on_close()
 
     if SKIPPED:

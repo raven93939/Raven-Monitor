@@ -48,23 +48,24 @@ OVERLAY_METRICS = (
 
 # Group colour for each metric box, kept in step with app.py's
 # CARD_COLOURS (same keys, same values — tests/test_theme.py
-# asserts they match): CPU emerald, GPU teal, system purple,
-# FPS green, temperatures red / amber. A box shows its group
+# asserts they match). In the default Graphite theme every
+# entry is the one soft-green accent, so a box shows its group
 # with a 4 px strip down its left edge and a title tinted in
-# the same colour, exactly like the main window's cards.
+# the same colour, exactly like the main window's rows; the
+# older themes keep their per-group colours here.
 METRIC_COLOURS = {
-    "cpu": "#34d399",
-    "cpu_temp": "#ff5c5c",
-    "cpu_clock": "#34d399",
-    "gpu": "#2dd4bf",
-    "gpu_temp": "#ffb020",
-    "gpu_power": "#ffb020",
-    "gpu_fan": "#2dd4bf",
-    "gpu_clock": "#2dd4bf",
-    "ram": "#b57edc",
-    "fps_now": "#3ddc84",
-    "fps_avg": "#3ddc84",
-    "fps_frame": "#3ddc84",
+    "cpu": "#4ade80",
+    "cpu_temp": "#4ade80",
+    "cpu_clock": "#4ade80",
+    "gpu": "#4ade80",
+    "gpu_temp": "#4ade80",
+    "gpu_power": "#4ade80",
+    "gpu_fan": "#4ade80",
+    "gpu_clock": "#4ade80",
+    "ram": "#4ade80",
+    "fps_now": "#4ade80",
+    "fps_avg": "#4ade80",
+    "fps_frame": "#4ade80",
 }
 
 _METRIC_KEYS = {m["key"] for m in OVERLAY_METRICS}
@@ -277,15 +278,16 @@ class OverlayLayout:
 # has to create it, hand it samples, and ask it to close.
 # ---------------------------------------------------------------------------
 
-# Theme, kept in step with app.py (BG #0b1210, PANEL #121c18,
-# card #1a2b24, border #243129, accent emerald #34d399).
-_BG = "#0b1210"
-_PANEL = "#121c18"
-_CARD = "#1a2b24"
-_BORDER = "#243129"
-_ACCENT = "#34d399"
-_TEXT = "#e8f0ec"
-_MUTED = "#93a89e"
+# Theme, kept in step with app.py (BG #0a0a0b, PANEL #141416,
+# card #1e1e21, border #2e2e33, accent soft green #4ade80) —
+# the Graphite defaults; set_theme replaces them at startup.
+_BG = "#0a0a0b"
+_PANEL = "#141416"
+_CARD = "#1e1e21"
+_BORDER = "#2e2e33"
+_ACCENT = "#4ade80"
+_TEXT = "#e8e8ea"
+_MUTED = "#9a9aa0"
 
 
 def set_theme(theme: dict) -> None:

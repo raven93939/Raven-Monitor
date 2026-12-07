@@ -262,14 +262,15 @@ class MiniModeState:
 # has to create it, hand it samples, and ask it to close.
 # ---------------------------------------------------------------------------
 
-# Theme, kept in step with app.py (BG #0b1210, PANEL #121c18,
-# border #243129, accent emerald #34d399).
-_BG = "#0b1210"
-_PANEL = "#121c18"
-_BORDER = "#243129"
-_ACCENT = "#34d399"
-_TEXT = "#e8f0ec"
-_MUTED = "#93a89e"
+# Theme, kept in step with app.py (BG #0a0a0b, PANEL #141416,
+# border #2e2e33, accent soft green #4ade80) — the Graphite
+# defaults; set_theme replaces them at startup.
+_BG = "#0a0a0b"
+_PANEL = "#141416"
+_BORDER = "#2e2e33"
+_ACCENT = "#4ade80"
+_TEXT = "#e8e8ea"
+_MUTED = "#9a9aa0"
 
 
 def set_theme(theme: dict) -> None:

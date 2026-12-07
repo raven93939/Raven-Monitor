@@ -101,6 +101,85 @@ def fps_supported() -> bool:
     """True on Windows, where FPS tracking via PresentMon can work."""
     return FPS_SUPPORTED
 
+
+def is_elevated() -> bool | None:
+    """True when this process runs elevated (Windows admin).
+
+    Returns None when the check cannot run at all (unexpected
+    error) — the caller treats that as "unknown", not "no".
+    False on non-Windows.
+    """
+    if platform.system() != "Windows":
+        return False
+    try:
+        import ctypes
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return None
+
+
+def in_performance_log_users() -> bool | None:
+    """True when the user is in "Performance Log Users" (Windows).
+
+    PresentMon's ETW session needs either elevation or this
+    group, so this is the second half of the pre-flight check.
+    Checked with CheckTokenMembership against the well-known SID
+    S-1-5-32-559, so it works whatever the group is called in
+    the local language. None when the check cannot run.
+    False on non-Windows.
+    """
+    if platform.system() != "Windows":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        advapi32 = ctypes.windll.advapi32
+        # SECURITY_NT_AUTHORITY {0,0,0,0,0,5}, sub-authorities
+        # SECURITY_BUILTIN_DOMAIN_RID (32) and
+        # DOMAIN_ALIAS_RID_PERFLOG_USERS (559).
+        authority = (ctypes.c_byte * 6)(0, 0, 0, 0, 0, 5)
+        sid = wintypes.LPVOID()
+        ok = advapi32.AllocateAndInitializeSid(
+            ctypes.byref(authority), 2, 32, 559,
+            0, 0, 0, 0, 0, 0, ctypes.byref(sid))
+        if not ok or not sid:
+            return None
+        try:
+            member = wintypes.BOOL()
+            if not advapi32.CheckTokenMembership(
+                    None, sid, ctypes.byref(member)):
+                return None
+            return bool(member.value)
+        finally:
+            try:
+                advapi32.FreeSid(sid)
+            except Exception:
+                pass
+    except Exception:
+        return None
+
+
+def etw_allowed() -> bool:
+    """True when this process can start an ETW trace session.
+
+    PresentMon needs elevation or "Performance Log Users"
+    membership. When a check cannot run (None), fail open and
+    launch anyway — PresentMon's own error, now captured from
+    its stderr, is the backstop that says so. False on
+    non-Windows, where ETW does not exist.
+    """
+    if platform.system() != "Windows":
+        return False
+    elevated = is_elevated()
+    if elevated:
+        return True
+    plu = in_performance_log_users()
+    if plu:
+        return True
+    # Either check undecided (None) — do not block the launch
+    # on a check that could not run.
+    return elevated is None or plu is None
+
 # Frame times outside this range cannot be real presents (a frame
 # faster than 0.1 ms would be >10,000 FPS; slower than 1000 ms
 # would be <1 FPS for a whole second) — treat them as bad rows.
@@ -125,6 +204,23 @@ STUTTER_MEDIAN_MULTIPLE = 2.0
 # percentile window (and noted in the docstring above as "the
 # current session" — in practice the most recent 10,000 frames).
 _MAX_SESSION_FRAMES = 10_000
+
+
+def _short_failure_reason(first_error: str) -> str:
+    """One-line failure reason for the FPS cards' N/A note.
+
+    Short on purpose — the card note has no wraplength. An
+    access-denied error names the fix; anything else quotes
+    PresentMon's own first line (truncated); with no line at
+    all, the note points at the FPS status label, where the
+    full message lives.
+    """
+    lowered = first_error.lower()
+    if "denied" in lowered or "admin" in lowered:
+        return "Needs administrator rights"
+    if first_error:
+        return f"PresentMon error: {first_error[:60]}"
+    return "PresentMon stopped — see FPS status"
 
 
 # ---------------------------------------------------------------------------
@@ -628,11 +724,20 @@ class FpsTracker:
         self._stats = FrameStats()
         self._proc: subprocess.Popen | None = None
         self._thread: threading.Thread | None = None
+        self._stderr_thread: threading.Thread | None = None
+        # PresentMon's stderr lines, in order (first 20): the
+        # reader thread reports the first one when PresentMon
+        # exits without a frame, instead of guessing why.
+        self._stderr_lines: list[str] = []
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self.target: str | None = None
         self.status: str = "idle"  # idle | running | not_available | error
         self.status_message: str = "FPS tracking not started."
+        # One-line failure reason for the FPS cards' N/A note
+        # (see app._na_reason): short, because the card note has
+        # no wraplength. None while no failure is recorded.
+        self.failure_reason: str | None = None
         self.presentmon_path: str | None = None
 
     # -- state ---------------------------------------------------------------
@@ -688,6 +793,29 @@ class FpsTracker:
                 "No game process to track. Type a process name "
                 "(e.g. game.exe) or start a game first."
             )
+            self.failure_reason = "No game process to track"
+            return False
+
+        # Pre-flight: PresentMon needs ETW access — elevation or
+        # "Performance Log Users" membership. Without either it
+        # exits at once with an access-denied error, which used
+        # to look like "tracking stopped instantly for no
+        # reason". Say so plainly instead of launching and
+        # failing silently; the user can then restart Raven
+        # Monitor as administrator. (PresentMon's own
+        # --restart_as_admin flag is deliberately NOT used: it
+        # re-launches PresentMon elevated via runas, which cannot
+        # inherit this process's stdout pipe, so the live CSV
+        # stream the tracker reads would be lost.)
+        if not etw_allowed():
+            self.status = "error"
+            self.status_message = (
+                "PresentMon needs administrator rights to capture "
+                "frames (or membership in 'Performance Log Users'). "
+                "Right-click Raven Monitor and choose 'Run as "
+                "administrator', then try again."
+            )
+            self.failure_reason = "Needs administrator rights"
             return False
 
         # PresentMon console options (see README-ConsoleApplication.md):
@@ -731,10 +859,23 @@ class FpsTracker:
         self.presentmon_path = exe
         self.status = "running"
         self.status_message = f"Tracking {target} — waiting for frames…"
+        self.failure_reason = None
+        with self._lock:
+            self._stderr_lines = []
         self._thread = threading.Thread(
             target=self._reader_loop, args=(proc,), daemon=True
         )
         self._thread.start()
+        # Drain stderr on its own thread: PresentMon reports its
+        # failures there ("failed to start trace session (access
+        # denied)", "failed to find process", …) and nobody was
+        # reading it — a full pipe can even block the process.
+        # The reader thread reports the first line on a
+        # zero-frame exit (see _reader_loop).
+        self._stderr_thread = threading.Thread(
+            target=self._stderr_loop, args=(proc,), daemon=True
+        )
+        self._stderr_thread.start()
         return True
 
     def stop(self) -> None:
@@ -755,12 +896,40 @@ class FpsTracker:
         self._thread = None
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=2)
+        err_thread = self._stderr_thread
+        self._stderr_thread = None
+        if (err_thread is not None
+                and err_thread is not threading.current_thread()):
+            err_thread.join(timeout=2)
         if self.status == "running":
             self.status = "idle"
             self.status_message = "FPS tracking stopped."
         self.target = None
 
-    # -- reader thread -------------------------------------------------------
+    # -- reader threads ------------------------------------------------------
+
+    def _stderr_loop(self, proc: subprocess.Popen) -> None:
+        """Drain PresentMon's stderr into ``_stderr_lines``.
+
+        PresentMon reports its failures here, not on stdout:
+        access denied, a missing target process, a session that
+        could not start. Only the first lines are kept — the
+        reader thread quotes the first one when PresentMon exits
+        without capturing a frame.
+        """
+        try:
+            stream = proc.stderr
+            if stream is None:
+                return
+            for line in stream:
+                line = line.strip()
+                if not line:
+                    continue
+                with self._lock:
+                    if len(self._stderr_lines) < 20:
+                        self._stderr_lines.append(line)
+        except Exception:
+            pass
 
     def _reader_loop(self, proc: subprocess.Popen) -> None:
         """Parse PresentMon's stdout CSV lines into frame times."""
@@ -808,17 +977,32 @@ class FpsTracker:
         except Exception:
             pass
         finally:
-            # PresentMon exited. If we never saw a frame, surface why:
-            # most commonly access denied (needs admin / Performance
-            # Log Users) or the target process never presented.
+            # PresentMon exited. Give the stderr thread a moment
+            # to deliver its last line (both streams hit EOF when
+            # the process exits, so this is normally instant) and
+            # then report what PresentMon actually said — not a
+            # guess. If we never saw a frame, the first stderr
+            # line is the cause: access denied, a target process
+            # that never started, a session that could not start.
+            err_thread = self._stderr_thread
+            if (err_thread is not None
+                    and err_thread is not threading.current_thread()):
+                err_thread.join(timeout=0.5)
+            with self._lock:
+                first_error = (
+                    self._stderr_lines[0] if self._stderr_lines else "")
             if self._stats.stats().frames_total == 0 and not self._stop.is_set():
                 self.status = "error"
+                detail = (f" PresentMon said: {first_error}"
+                          if first_error else "")
                 self.status_message = (
-                    "PresentMon stopped without capturing frames. "
-                    "Run Raven Monitor as administrator (or add your "
-                    "user to 'Performance Log Users'), and make sure "
-                    "the game is running."
+                    "PresentMon stopped without capturing frames."
+                    + detail +
+                    " Run Raven Monitor as administrator (or add "
+                    "your user to 'Performance Log Users'), and "
+                    "make sure the game is running."
                 )
+                self.failure_reason = _short_failure_reason(first_error)
             elif self.status == "running" and not self._stop.is_set():
                 self.status = "idle"
                 self.status_message = (

@@ -20,7 +20,7 @@ thread — tkinter widgets must never be touched from the tray
 thread.
 
 The icon itself is drawn with PIL (already a dependency via
-matplotlib): a dark rounded square with an emerald monitor
+matplotlib): a dark rounded square with an accent monitor
 glyph, in the app's own colours. No icon file is needed.
 """
 
@@ -40,8 +40,8 @@ def tray_available() -> bool:
 
 # Icon colours, kept in step with the active theme (see
 # themes.py): dark background, accent monitor glyph.
-_ICON_BG = (11, 18, 16)
-_ICON_ACCENT = (52, 211, 153)
+_ICON_BG = (10, 10, 11)
+_ICON_ACCENT = (74, 222, 128)
 
 
 def set_theme(theme: dict) -> None:

@@ -70,9 +70,16 @@ class FakePystray:
 
 
 def main():
-    import raven_monitor.tray as tray
-
     # -- no backend here: everything degrades, nothing raises ---------
+    # pystray is an optional dependency and it *is* installed in
+    # the test venv, so "no backend" has to be forced: putting
+    # None in sys.modules makes `import pystray` raise
+    # ImportError inside tray.py, which then sets _pystray to
+    # None — the same code path as pystray being absent.
+    sys.modules["pystray"] = None
+    import raven_monitor.tray as tray
+    importlib.reload(tray)
+
     check("tray not available without pystray",
           tray.tray_available() is False)
     calls = []

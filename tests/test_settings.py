@@ -67,8 +67,8 @@ def main():
     check("summary popup on by default",
           defaults["show_session_summary"] is True)
     check("advisor on by default", defaults["advisor_enabled"] is True)
-    check("theme defaults to Emerald",
-          defaults["theme"] == "Emerald")
+    check("theme defaults to Graphite",
+          defaults["theme"] == "Graphite")
     check("auto-start off by default",
           defaults["auto_start"] is False)
     check("mini click-through off by default",
@@ -146,10 +146,10 @@ def main():
               normalise_settings(
                   {"settings": {"theme": "Violet"}}
               )["theme"] == "Violet")
-        check("an unlisted theme falls back to Emerald",
+        check("an unlisted theme falls back to Graphite",
               normalise_settings(
                   {"settings": {"theme": "Neon"}}
-              )["theme"] == "Emerald")
+              )["theme"] == "Graphite")
         check("a listed mini corner is kept",
               normalise_settings(
                   {"settings": {"mini_corner": "Top-right"}}

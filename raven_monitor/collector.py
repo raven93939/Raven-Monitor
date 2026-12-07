@@ -310,17 +310,32 @@ def _lhm_sensor_rows() -> list[dict]:
     Returns [] when the ``wmi`` package is missing or neither monitor
     is running. The identifier encodes the hardware, e.g.
     "/amdgpu/0/temperature/0" or "/nvidiagpu/0/load/0".
+
+    Every failure updates :func:`lhm_diagnosis` with the stage it
+    failed at, instead of one silent [] for all of them — the UI
+    reports the stage (see app._na_reason), so a user whose
+    monitor IS running gets a real cause instead of "needs
+    LibreHardwareMonitor running" for every possible failure.
     """
     try:
         import wmi  # type: ignore
-    except ImportError:
+    except ImportError as exc:
+        _set_lhm_diagnosis(
+            "wmi_missing",
+            f"the 'wmi' package could not be imported ({exc})",
+            lhm_running=None)
         return []
+    connected = False
+    saw_empty_namespace = False
+    last_error = ""
     for namespace in (r"root\LibreHardwareMonitor", r"root\OpenHardwareMonitor"):
         try:
             c = wmi.WMI(namespace=namespace)
             sensors = c.Sensor()
-        except Exception:
+        except Exception as exc:
+            last_error = str(exc)
             continue
+        connected = True
         rows: list[dict] = []
         for sensor in sensors:
             try:
@@ -335,8 +350,105 @@ def _lhm_sensor_rows() -> list[dict]:
             except (AttributeError, TypeError, ValueError):
                 continue
         if rows:
+            _set_lhm_diagnosis(_lhm_rows_stage(rows), "", lhm_running=True)
             return rows
+        saw_empty_namespace = True
+    if not connected:
+        _set_lhm_diagnosis(
+            "namespace_missing",
+            last_error
+            or "neither root\\LibreHardwareMonitor nor "
+               "root\\OpenHardwareMonitor exists in WMI",
+            lhm_running=_lhm_process_running())
+        return []
+    # A namespace answered, but it publishes no sensors at all.
+    # The usual cause is LibreHardwareMonitor running without
+    # elevation: its WMI provider then has nothing to publish.
+    # (Its kernel driver needs admin rights.)
+    _set_lhm_diagnosis(
+        "no_sensors",
+        "the WMI namespace exists but publishes no sensors",
+        lhm_running=_lhm_process_running())
     return []
+
+
+def _lhm_rows_stage(rows: list[dict]) -> str:
+    """Diagnosis stage for a non-empty sensor list.
+
+    "ok" when a CPU temperature sensor is among the rows, else
+    "no_cpu_temp" — the monitor is running and publishing, but
+    nothing in it is a CPU temperature (the "CPU Package" /
+    "CPU Core" rows _cpu_temp_windows_wmi reads).
+    """
+    for row in rows:
+        if row["sensor_type"] != "Temperature":
+            continue
+        if "CPU Package" in row["name"] or "CPU Core" in row["name"]:
+            return "ok"
+    return "no_cpu_temp"
+
+
+def _set_lhm_diagnosis(stage: str, detail: str,
+                       lhm_running: bool | None) -> None:
+    """Record the latest LibreHardwareMonitor failure stage."""
+    _LHM_DIAGNOSIS["stage"] = stage
+    _LHM_DIAGNOSIS["detail"] = detail
+    _LHM_DIAGNOSIS["lhm_running"] = lhm_running
+
+
+# Last LibreHardwareMonitor diagnosis, set by _lhm_sensor_rows on
+# every read: {"stage", "detail", "lhm_running"}. Stages:
+#   "not_checked"       — no read has happened yet
+#   "ok"                — sensors present, incl. a CPU temperature
+#   "wmi_missing"       — the 'wmi' package could not be imported
+#   "namespace_missing" — neither WMI namespace exists
+#   "no_sensors"        — a namespace exists but publishes nothing
+#   "no_cpu_temp"       — sensors exist, but no CPU temperature
+# "lhm_running" is True when a LibreHardwareMonitor /
+# OpenHardwareMonitor process was seen running, False when none
+# was, None when that was not checked.
+_LHM_DIAGNOSIS: dict = {
+    "stage": "not_checked", "detail": "", "lhm_running": None,
+}
+
+
+def lhm_diagnosis() -> dict:
+    """Last LibreHardwareMonitor failure stage (see _LHM_DIAGNOSIS)."""
+    return dict(_LHM_DIAGNOSIS)
+
+
+_LHM_PROCESS_CACHE: dict = {"at": 0.0, "running": False}
+
+
+def _lhm_process_running() -> bool:
+    """True when LibreHardwareMonitor / OpenHardwareMonitor is running.
+
+    Best-effort process scan (psutil), cached for 10 s so a
+    failing WMI read does not rescan the process list on every
+    tick. Never raises.
+    """
+    now = time.monotonic()
+    if now - _LHM_PROCESS_CACHE["at"] < 10.0:
+        return _LHM_PROCESS_CACHE["running"]
+    running = False
+    try:
+        for proc in psutil.process_iter(["name", "exe"]):
+            try:
+                name = (proc.info.get("name") or "").lower()
+                exe = (proc.info.get("exe") or "").lower()
+            except Exception:
+                continue
+            if ("librehardwaremonitor" in name
+                    or "openhardwaremonitor" in name
+                    or "librehardwaremonitor" in exe
+                    or "openhardwaremonitor" in exe):
+                running = True
+                break
+    except Exception:
+        pass
+    _LHM_PROCESS_CACHE["at"] = now
+    _LHM_PROCESS_CACHE["running"] = running
+    return running
 
 
 # LibreHardwareMonitor rows are read by three places per tick
@@ -368,6 +480,11 @@ def reset_lhm_rows_cache() -> None:
     """Forget the cached rows (for tests only)."""
     _LHM_ROWS_CACHE["at"] = 0.0
     _LHM_ROWS_CACHE["rows"] = []
+    _LHM_DIAGNOSIS["stage"] = "not_checked"
+    _LHM_DIAGNOSIS["detail"] = ""
+    _LHM_DIAGNOSIS["lhm_running"] = None
+    _LHM_PROCESS_CACHE["at"] = 0.0
+    _LHM_PROCESS_CACHE["running"] = False
 
 
 def _lhm_cpu_core_temps() -> tuple[float, ...]:

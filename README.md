@@ -567,14 +567,31 @@ instead of inventing a number.
 
 To get CPU temperature:
 
-1. Download LibreHardwareMonitor (free, open source) and run it.
-   It must be running while Raven Monitor is open.
-2. Install the optional WMI package:
-   ```powershell
-   pip install wmi
-   ```
-   (It is commented out in `requirements.txt` — it is Windows-only.)
-3. Restart Raven Monitor. CPU temperature should now appear.
+1. Download LibreHardwareMonitor (free, open source) and run it
+   **as administrator** — right-click it and choose "Run as
+   administrator" — and keep it open while Raven Monitor is
+   open. Without elevation its WMI provider publishes no
+   sensors, so CPU temperature stays N/A even though
+   LibreHardwareMonitor is visibly running.
+2. Restart Raven Monitor. CPU temperature should now appear.
+
+If it still shows N/A, the Sensor details window says which
+stage failed, and this PowerShell check shows what WMI
+actually publishes:
+
+```powershell
+Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor | Where-Object SensorType -eq Temperature
+```
+
+No rows at all means LibreHardwareMonitor is not running
+elevated (or not running); rows with no CPU temperature means
+this PC reports none.
+
+`pip install wmi` is only needed when running Raven Monitor
+from source — the packaged app already bundles the `wmi`
+package, and installing it into system Python can never affect
+the frozen exe. (It is commented out in `requirements.txt` —
+it is Windows-only.)
 
 If LibreHardwareMonitor is not running, everything else still works —
 only CPU temperature shows **N/A**.
@@ -585,6 +602,14 @@ Raven Monitor can track real frame rates for any game, on any PC —
 nothing here is tied to a particular game, GPU, resolution or
 target frame rate. All numbers come from live frame-presentation
 events on your own machine.
+
+PresentMon needs administrator rights (or membership in the
+"Performance Log Users" group) to capture frames. If tracking
+stops as soon as it starts, run Raven Monitor as administrator
+(right-click it and choose "Run as administrator") — the app
+tells you so before launching, and if PresentMon still fails it
+quotes PresentMon's own error instead of guessing. The app
+itself never asks for elevation on launch; that choice is yours.
 
 ### What it measures
 
@@ -959,6 +984,72 @@ environment is activated (`.venv\Scripts\activate`) before running
 `pip install -r requirements.txt`.
 
 ## Changelog
+
+### v2.0.0 — 2026-12-07
+
+- **Graphite redesign:** a new default theme — black/grey
+  gradient panels with a soft green accent — and a grouped
+  layout replacing the old 15-card grid. CPU, GPU, Memory,
+  System and FPS are now labelled groups with label-left /
+  value-right rows and bars, and the charts are roomier. All
+  the same readings, all the same controls; only the look
+  changed. Emerald, Sky, Violet and Amber are still
+  selectable in Settings, and work with the grouped layout.
+- **Left navigation sidebar:** sections for Monitor
+  (Overview, Charts, Top Processes), Tracking (Sessions, plus
+  FPS Tracking and Steam Games on Windows only), Tools
+  (Overlay, Mini Mode, Alerts, Customise view) and System
+  (Settings, Collapse). Expanded at window widths of 1300 px
+  and over, an icon rail at 1150–1299 px, hidden below
+  1150 px. Collapse is session-only and is not saved.
+- **Faster:** cold startup to a painted window is roughly a
+  third quicker, and the 1-second tick is roughly a third
+  cheaper. The chart code no longer rebuilds its gradient
+  fills every tick (the same two fills are reused and only
+  their vertices change — the picture is pixel-identical),
+  the startup layout flurry no longer forces a full chart
+  redraw per Configure event, and the app no longer imports
+  pyplot or matplotlib's font manager at startup (the figure
+  is built directly, and the Segoe UI check goes through
+  tkinter's own font list). Same refresh rates, same
+  readings, same features — nothing was removed to gain
+  speed.
+- **FPS tracking failures now say why (Bug A):** starting
+  tracking used to stop instantly with a guessed "run as
+  administrator", because PresentMon's real error (on
+  stderr, which nobody read) was lost and the FPS cards hid
+  the failure behind "Start FPS tracking". The app now
+  drains PresentMon's stderr and quotes its actual first
+  error line when tracking stops without a frame, checks
+  before launching whether the process can use ETW at all
+  (administrator, or a member of "Performance Log Users")
+  and says plainly to run as administrator when it cannot,
+  and shows the failure on the FPS cards themselves. The
+  app still does not require administrator rights itself —
+  that choice is left to the user.
+- **CPU temperature failures now say why (Bug B):** the app
+  used to say "Needs LibreHardwareMonitor running" for every
+  failure, even when LibreHardwareMonitor WAS running. It
+  now reports the stage it actually failed at — the `wmi`
+  bridge missing, neither WMI namespace existing, a
+  namespace with no sensors, or sensors with no CPU
+  temperature — on the CPU temperature card and in the
+  Sensor details window, which also shows the PowerShell
+  check (`Get-CimInstance -Namespace
+  root/LibreHardwareMonitor -ClassName Sensor`). The most
+  common real cause is LibreHardwareMonitor running without
+  elevation: its WMI provider then publishes no sensors, so
+  it must be run as administrator and kept open (see below).
+- **Mini Mode shortcut fixed:** the global Mini Mode hotkey
+  (Ctrl+Alt+M by default) could never register on Windows —
+  it was validated against the overlay's key list, which
+  contains none of the Mini Mode keys. It is now validated
+  against its own list.
+- **Also fixed:** rebuilding the charts several times in a
+  row could leave dead canvas widgets behind and crash on
+  close ("can't delete Tcl command") — cancelling
+  matplotlib's pending idle draw from the wrong widget
+  deleted its callback command out from under it.
 
 ### v1.4.0 — 2026-12-06
 

@@ -10,12 +10,15 @@ share.py and tray.py, which keep their own copies in step)
 and rebuilding the main window — switching is instant, with
 no restart.
 
-Themes: Emerald is the default (and the scheme the app has
-shipped since v1.4.0). Sky is the original sky-blue-on-slate
-scheme, kept because some people prefer it. Violet is the
-black-grey-and-purple scheme from the mock-up shown to the
-user (flat near-black here — see the note below). Amber is
-warm gold on charcoal.
+Themes: Graphite is the default — a black/grey scheme with a
+single soft-green accent, modelled on the Radiograph reference
+(black/grey panels, soft green bars, one restrained highlight
+colour and no rainbow colour-coding). Emerald is the green
+scheme the app shipped since v1.4.0. Sky is the original
+sky-blue-on-slate scheme, kept because some people prefer it.
+Violet is the black-grey-and-purple scheme from the mock-up
+shown to the user (flat near-black here — see the note below).
+Amber is warm gold on charcoal.
 
 The Violet mock-up had a black-to-grey vertical gradient
 background. tkinter frames are opaque rectangles, so a
@@ -45,6 +48,49 @@ FUCHSIA = "#e879f9"
 BLUE = "#4da3ff"
 
 THEMES: dict[str, dict] = {
+    "Graphite": {
+        # The default: near-black background, grey panels, one
+        # soft-green accent (#4ade80, like Radiograph's bars) and
+        # nothing else coloured. Every card/group colour is the
+        # accent itself — there is no per-group colour-coding in
+        # this scheme, so the main window, overlay and Mini Mode
+        # all read as black/grey with green highlights. Chart
+        # lines still need to be told apart, so they use muted
+        # greys and green shades, with red / amber / orange kept
+        # only for the temperature lines (a hot sensor still
+        # looks hot on a chart).
+        "bg": "#0a0a0b",
+        "panel": "#141416",
+        "card": "#1e1e21",
+        "card_hover": "#26262a",
+        "panel_hover": "#1c1c1f",
+        "panel_border": "#2e2e33",
+        "text": "#e8e8ea",
+        "muted": "#9a9aa0",
+        "accent": "#4ade80",
+        "accent_light": "#86efac",
+        "btn_disabled_bg": "#17171a",
+        "btn_primary_disabled_bg": "#1d2b22",
+        "btn_primary_disabled_fg": "#7a9a86",
+        "card_colours": {
+            key: "#4ade80" for key in (
+                "cpu", "cpu_temp", "cpu_clock", "cpu_cores",
+                "cpu_core_temp", "ram", "gpu", "gpu_temp",
+                "gpu_hotspot", "gpu_vram", "gpu_clock", "gpu_power",
+                "gpu_fan", "disk", "net", "fps_now", "fps_avg",
+                "fps_low", "fps_low01", "fps_frame")
+        },
+        "chart_colours": {
+            "cpu_percent": "#4ade80",
+            "cpu_temp_c": RED,
+            "gpu_util_percent": "#86efac",
+            "gpu_temp_c": AMBER,
+            "gpu_hotspot_c": ORANGE,
+            "ram_percent": "#d4d4d8",
+            "fps_current": "#22c55e",
+            "frame_time_ms": "#6b7280",
+        },
+    },
     "Emerald": {
         "bg": "#0b1210",
         "panel": "#121c18",
@@ -244,7 +290,7 @@ THEMES: dict[str, dict] = {
     },
 }
 
-DEFAULT_THEME = "Emerald"
+DEFAULT_THEME = "Graphite"
 
 # Keys every theme must carry (checked by validate_theme and
 # by tests/test_theme.py, so a half-written theme fails loudly
@@ -277,7 +323,8 @@ def theme_names() -> tuple[str, ...]:
 
 
 def get_theme(name: object) -> dict:
-    """A theme dict by name; unknown names fall back to Emerald.
+    """A theme dict by name; unknown names fall back to the default
+    (Graphite).
 
     The returned dict is the table's own — callers must not
     mutate it (app.py copies the values it needs).

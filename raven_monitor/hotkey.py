@@ -116,10 +116,20 @@ class HotkeyManager:
     ``(False, reason)`` when it is not available on this
     platform or registration failed. ``stop()`` unregisters it.
     Safe to call on any platform; never raises.
+
+    ``choices`` is the list the key is validated against: the
+    overlay's list for the overlay manager, Mini Mode's list
+    for the Mini Mode manager. The two lists are disjoint, so a
+    manager must never validate against the other's list — the
+    Mini Mode manager once used the overlay default here, so
+    every Mini Mode key ("Ctrl+Alt+M" and friends) was
+    rejected as "not a supported shortcut" and the shortcut
+    never registered at all.
     """
 
     def __init__(self, hotkey: str, callback,
-                 hotkey_id: int = 9001) -> None:
+                 hotkey_id: int = 9001,
+                 choices: tuple[str, ...] = HOTKEY_CHOICES) -> None:
         self.hotkey = hotkey
         self.callback = callback
         self._thread: threading.Thread | None = None
@@ -128,6 +138,7 @@ class HotkeyManager:
         # uses 9001, Mini Mode 9002. Two managers sharing one id
         # would unregister each other.
         self._hotkey_id = hotkey_id
+        self._choices = choices
         self.registered = False
         self.unavailable_reason: str | None = None
 
@@ -143,7 +154,7 @@ class HotkeyManager:
                 "Global hotkeys are only available on Windows — "
                 "use the button in the main window instead.")
             return False, self.unavailable_reason
-        parsed = parse_hotkey(self.hotkey)
+        parsed = parse_hotkey(self.hotkey, self._choices)
         if parsed is None:
             self.unavailable_reason = (
                 f"'{self.hotkey}' is not a supported shortcut — "

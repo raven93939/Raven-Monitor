@@ -24,13 +24,13 @@ from .session import SessionSummary, format_duration
 CARD_WIDTH = 1200
 CARD_HEIGHT = 700
 
-BG = (11, 18, 16)
-PANEL = (18, 28, 24)
-BORDER = (36, 49, 41)
-TEXT = (232, 240, 236)
-MUTED = (147, 168, 158)
-ACCENT = (52, 211, 153)
-ACCENT_LIGHT = (110, 231, 183)
+BG = (10, 10, 11)
+PANEL = (20, 20, 22)
+BORDER = (46, 46, 51)
+TEXT = (232, 232, 234)
+MUTED = (154, 154, 160)
+ACCENT = (74, 222, 128)
+ACCENT_LIGHT = (134, 239, 172)
 GREEN = (61, 220, 132)
 AMBER = (255, 176, 32)
 
@@ -187,7 +187,7 @@ def render_share_card(summary: SessionSummary, recommendations=None,
     try:
         image = Image.new("RGB", (CARD_WIDTH, CARD_HEIGHT), BG)
         draw = ImageDraw.Draw(image)
-        # Accent bar across the top, emerald -> light emerald.
+        # Accent bar across the top, accent -> light accent.
         steps = 120
         for i in range(steps):
             t = i / max(steps - 1, 1)

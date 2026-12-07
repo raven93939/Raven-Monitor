@@ -163,7 +163,9 @@ FEATURE_SETTINGS: list[dict] = [
         "description": "The app's colour scheme — it applies "
                        "instantly everywhere: the main window, the "
                        "overlay, Mini Mode, the charts and the "
-                       "share card. Emerald is the default green; "
+                       "share card. Graphite is the default "
+                       "black/grey scheme with a soft green accent; "
+                       "Emerald is green; "
                        "Sky is the original blue; Violet is purple "
                        "on near-black; Amber is warm gold on "
                        "charcoal.",
