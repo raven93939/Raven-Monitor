@@ -18,7 +18,13 @@ scheme the app shipped since v1.4.0. Sky is the original
 sky-blue-on-slate scheme, kept because some people prefer it.
 Violet is the black-grey-and-purple scheme from the mock-up
 shown to the user (flat near-black here — see the note below).
-Amber is warm gold on charcoal.
+Amber is warm gold on charcoal. Crimson, Rose, Cyan, Lime and
+Magenta are the same shape as Emerald (accent CPU, red temps,
+teal GPU, purple system, green FPS) with the surfaces tinted
+to their accent. Nord is blue-grey surfaces with a frost-blue
+accent; like Graphite it has no per-group colour-coding, since
+its lighter card is too light for the shared red/amber group
+colours to read on it.
 
 The Violet mock-up had a black-to-grey vertical gradient
 background. tkinter frames are opaque rectangles, so a
@@ -36,7 +42,7 @@ checks is a bug, not a style choice.
 from __future__ import annotations
 
 # The per-metric warning / series colours are the same in
-# every theme: a hot sensor is red in all four schemes, and
+# every theme: a hot sensor is red in all eleven schemes, and
 # the chart lines need the same eight distinct colours.
 RED = "#ff5c5c"
 AMBER = "#ffb020"
@@ -286,6 +292,297 @@ THEMES: dict[str, dict] = {
             "ram_percent": PURPLE,
             "fps_current": GREEN,
             "frame_time_ms": FUCHSIA,
+        },
+    },
+    "Crimson": {
+        # Red accent on dark wine — the same shape as Emerald
+        # (accent CPU, red temps, teal GPU, purple system,
+        # green FPS) with the surfaces tinted red instead of
+        # green, so the whole window reads warm and dark.
+        "bg": "#120b0b",
+        "panel": "#1a1010",
+        "card": "#241515",
+        "card_hover": "#2d1b1b",
+        "panel_hover": "#201414",
+        "panel_border": "#362020",
+        "text": "#f5ecec",
+        "muted": "#b39a9a",
+        "accent": "#ef4444",
+        "accent_light": "#f87171",
+        "btn_disabled_bg": "#1a1212",
+        "btn_primary_disabled_bg": "#331a1a",
+        "btn_primary_disabled_fg": "#a07a7a",
+        "card_colours": {
+            "cpu": "#ef4444",
+            "cpu_temp": RED,
+            "cpu_clock": "#f87171",
+            "cpu_cores": "#ef4444",
+            "cpu_core_temp": RED,
+            "ram": PURPLE,
+            "gpu": TEAL,
+            "gpu_temp": AMBER,
+            "gpu_hotspot": ORANGE,
+            "gpu_vram": TEAL,
+            "gpu_clock": "#f87171",
+            "gpu_power": AMBER,
+            "gpu_fan": TEAL,
+            "disk": PURPLE,
+            "net": PURPLE,
+            "fps_now": GREEN,
+            "fps_avg": GREEN,
+            "fps_low": GREEN,
+            "fps_low01": GREEN,
+            "fps_frame": GREEN,
+        },
+        "chart_colours": {
+            "cpu_percent": "#ef4444",
+            "cpu_temp_c": RED,
+            "gpu_util_percent": "#f87171",
+            "gpu_temp_c": AMBER,
+            "gpu_hotspot_c": ORANGE,
+            "ram_percent": "#d4d4d8",
+            "fps_current": "#22c55e",
+            "frame_time_ms": "#6b7280",
+        },
+    },
+    "Rose": {
+        # Pink accent on dark plum — same group-colour shape
+        # as Emerald, surfaces tinted pink.
+        "bg": "#150b10",
+        "panel": "#201016",
+        "card": "#2c1a22",
+        "card_hover": "#36202a",
+        "panel_hover": "#28151d",
+        "panel_border": "#40242f",
+        "text": "#f8eef2",
+        "muted": "#b89aa8",
+        "accent": "#f472b6",
+        "accent_light": "#f9a8d4",
+        "btn_disabled_bg": "#1c1216",
+        "btn_primary_disabled_bg": "#3a1e2a",
+        "btn_primary_disabled_fg": "#a8879a",
+        "card_colours": {
+            "cpu": "#f472b6",
+            "cpu_temp": RED,
+            "cpu_clock": "#f9a8d4",
+            "cpu_cores": "#f472b6",
+            "cpu_core_temp": RED,
+            "ram": PURPLE,
+            "gpu": TEAL,
+            "gpu_temp": AMBER,
+            "gpu_hotspot": ORANGE,
+            "gpu_vram": TEAL,
+            "gpu_clock": "#f9a8d4",
+            "gpu_power": AMBER,
+            "gpu_fan": TEAL,
+            "disk": PURPLE,
+            "net": PURPLE,
+            "fps_now": GREEN,
+            "fps_avg": GREEN,
+            "fps_low": GREEN,
+            "fps_low01": GREEN,
+            "fps_frame": GREEN,
+        },
+        "chart_colours": {
+            "cpu_percent": "#f472b6",
+            "cpu_temp_c": RED,
+            "gpu_util_percent": "#f9a8d4",
+            "gpu_temp_c": AMBER,
+            "gpu_hotspot_c": ORANGE,
+            "ram_percent": "#d4d4d8",
+            "fps_current": "#22c55e",
+            "frame_time_ms": "#6b7280",
+        },
+    },
+    "Cyan": {
+        # Cyan accent on dark teal — same group-colour shape
+        # as Emerald, surfaces tinted cyan.
+        "bg": "#0a1214",
+        "panel": "#101e22",
+        "card": "#16282d",
+        "card_hover": "#1c3138",
+        "panel_hover": "#14262b",
+        "panel_border": "#22383f",
+        "text": "#eaf6f8",
+        "muted": "#93b0b6",
+        "accent": "#22d3ee",
+        "accent_light": "#67e8f9",
+        "btn_disabled_bg": "#10191c",
+        "btn_primary_disabled_bg": "#16303a",
+        "btn_primary_disabled_fg": "#7a9aa2",
+        "card_colours": {
+            "cpu": "#22d3ee",
+            "cpu_temp": RED,
+            "cpu_clock": "#67e8f9",
+            "cpu_cores": "#22d3ee",
+            "cpu_core_temp": RED,
+            "ram": PURPLE,
+            "gpu": TEAL,
+            "gpu_temp": AMBER,
+            "gpu_hotspot": ORANGE,
+            "gpu_vram": TEAL,
+            "gpu_clock": "#67e8f9",
+            "gpu_power": AMBER,
+            "gpu_fan": TEAL,
+            "disk": PURPLE,
+            "net": PURPLE,
+            "fps_now": GREEN,
+            "fps_avg": GREEN,
+            "fps_low": GREEN,
+            "fps_low01": GREEN,
+            "fps_frame": GREEN,
+        },
+        "chart_colours": {
+            "cpu_percent": "#22d3ee",
+            "cpu_temp_c": RED,
+            "gpu_util_percent": "#67e8f9",
+            "gpu_temp_c": AMBER,
+            "gpu_hotspot_c": ORANGE,
+            "ram_percent": "#d4d4d8",
+            "fps_current": "#22c55e",
+            "frame_time_ms": "#6b7280",
+        },
+    },
+    "Lime": {
+        # Lime accent on dark olive — same group-colour shape
+        # as Emerald, surfaces tinted lime.
+        "bg": "#0f120a",
+        "panel": "#181e10",
+        "card": "#222a16",
+        "card_hover": "#2a331c",
+        "panel_hover": "#1f2813",
+        "panel_border": "#333d22",
+        "text": "#f2f6e8",
+        "muted": "#a8b08c",
+        "accent": "#a3e635",
+        "accent_light": "#bef264",
+        "btn_disabled_bg": "#141a0e",
+        "btn_primary_disabled_bg": "#2a3317",
+        "btn_primary_disabled_fg": "#93a06e",
+        "card_colours": {
+            "cpu": "#a3e635",
+            "cpu_temp": RED,
+            "cpu_clock": "#bef264",
+            "cpu_cores": "#a3e635",
+            "cpu_core_temp": RED,
+            "ram": PURPLE,
+            "gpu": TEAL,
+            "gpu_temp": AMBER,
+            "gpu_hotspot": ORANGE,
+            "gpu_vram": TEAL,
+            "gpu_clock": "#bef264",
+            "gpu_power": AMBER,
+            "gpu_fan": TEAL,
+            "disk": PURPLE,
+            "net": PURPLE,
+            "fps_now": GREEN,
+            "fps_avg": GREEN,
+            "fps_low": GREEN,
+            "fps_low01": GREEN,
+            "fps_frame": GREEN,
+        },
+        "chart_colours": {
+            "cpu_percent": "#a3e635",
+            "cpu_temp_c": RED,
+            "gpu_util_percent": "#bef264",
+            "gpu_temp_c": AMBER,
+            "gpu_hotspot_c": ORANGE,
+            "ram_percent": "#d4d4d8",
+            "fps_current": "#22c55e",
+            "frame_time_ms": "#6b7280",
+        },
+    },
+    "Magenta": {
+        # Pink-purple accent on dark plum — the same shape as
+        # Emerald, but a hotter pink-purple than Violet's
+        # lavender, so the two are easy to tell apart.
+        "bg": "#120b14",
+        "panel": "#1c101f",
+        "card": "#291a2c",
+        "card_hover": "#322134",
+        "panel_hover": "#231527",
+        "panel_border": "#3a243d",
+        "text": "#f5eef7",
+        "muted": "#b39abd",
+        "accent": "#e879f9",
+        "accent_light": "#f0abfc",
+        "btn_disabled_bg": "#181118",
+        "btn_primary_disabled_bg": "#331a36",
+        "btn_primary_disabled_fg": "#a07aa8",
+        "card_colours": {
+            "cpu": "#e879f9",
+            "cpu_temp": RED,
+            "cpu_clock": "#f0abfc",
+            "cpu_cores": "#e879f9",
+            "cpu_core_temp": RED,
+            "ram": PURPLE,
+            "gpu": TEAL,
+            "gpu_temp": AMBER,
+            "gpu_hotspot": ORANGE,
+            "gpu_vram": TEAL,
+            "gpu_clock": "#f0abfc",
+            "gpu_power": AMBER,
+            "gpu_fan": TEAL,
+            "disk": PURPLE,
+            "net": PURPLE,
+            "fps_now": GREEN,
+            "fps_avg": GREEN,
+            "fps_low": GREEN,
+            "fps_low01": GREEN,
+            "fps_frame": GREEN,
+        },
+        "chart_colours": {
+            "cpu_percent": "#e879f9",
+            "cpu_temp_c": RED,
+            "gpu_util_percent": "#f0abfc",
+            "gpu_temp_c": AMBER,
+            "gpu_hotspot_c": ORANGE,
+            "ram_percent": "#d4d4d8",
+            "fps_current": "#22c55e",
+            "frame_time_ms": "#6b7280",
+        },
+    },
+    "Nord": {
+        # Blue-grey surfaces with a frost-blue accent, after
+        # the Nord palette (bg #2e3440, frost #88c0d0). The
+        # surfaces are lighter than the other themes' — too
+        # light for the shared red/amber group colours to
+        # read on the card — so like Graphite every group
+        # colour is the one accent, and the window reads as
+        # blue-grey with frost highlights and no colour-coding.
+        # The chart lines keep the Graphite pattern (temps
+        # red/amber/orange, the rest accent family and greys),
+        # with Nord's own green #a3be8c for FPS.
+        "bg": "#2e3440",
+        "panel": "#343c4b",
+        "card": "#3b4252",
+        "card_hover": "#434c5e",
+        "panel_hover": "#3a4252",
+        "panel_border": "#4c566a",
+        "text": "#eceff4",
+        "muted": "#a8b4c4",
+        "accent": "#88c0d0",
+        "accent_light": "#a5d8e8",
+        "btn_disabled_bg": "#2a2f3a",
+        "btn_primary_disabled_bg": "#2e3d47",
+        "btn_primary_disabled_fg": "#7d95a5",
+        "card_colours": {
+            key: "#88c0d0" for key in (
+                "cpu", "cpu_temp", "cpu_clock", "cpu_cores",
+                "cpu_core_temp", "ram", "gpu", "gpu_temp",
+                "gpu_hotspot", "gpu_vram", "gpu_clock", "gpu_power",
+                "gpu_fan", "disk", "net", "fps_now", "fps_avg",
+                "fps_low", "fps_low01", "fps_frame")
+        },
+        "chart_colours": {
+            "cpu_percent": "#88c0d0",
+            "cpu_temp_c": RED,
+            "gpu_util_percent": "#a5d8e8",
+            "gpu_temp_c": AMBER,
+            "gpu_hotspot_c": ORANGE,
+            "ram_percent": "#d8dee9",
+            "fps_current": "#a3be8c",
+            "frame_time_ms": "#6b7280",
         },
     },
 }

@@ -168,7 +168,10 @@ FEATURE_SETTINGS: list[dict] = [
                        "Emerald is green; "
                        "Sky is the original blue; Violet is purple "
                        "on near-black; Amber is warm gold on "
-                       "charcoal.",
+                       "charcoal; Crimson is red; Rose is pink; "
+                       "Cyan is cyan; Lime is lime; Magenta is "
+                       "pink-purple; Nord is blue-grey with a "
+                       "frost-blue accent.",
         "kind": "choice",
         "choices": theme_names(),
         "default": DEFAULT_THEME,

@@ -988,6 +988,20 @@ environment is activated (`.venv\Scripts\activate`) before running
 
 ## Changelog
 
+### v2.0.1 — 2026-12-07
+
+- **Settings dropdowns work again:** picking a theme (or a
+  chart window, hotkey or Mini Mode corner) in Settings did
+  nothing — every dropdown validated your pick against the
+  wrong list, so it was silently rejected and the box snapped
+  back to Graphite. The Mini Mode opacity box had the same
+  fault. All of them now save and apply immediately; the
+  theme repaints the whole window live, as it was meant to.
+- **Six new themes:** Crimson (red), Rose (pink), Cyan,
+  Lime, Magenta (pink-purple) and Nord (blue-grey with a
+  frost-blue accent) join Graphite, Emerald, Sky, Violet and
+  Amber — 11 in total, all in Settings under Colour theme.
+
 ### v2.0.0 — 2026-12-07
 
 - **Graphite redesign:** a new default theme — black/grey

@@ -1,7 +1,7 @@
 """Theme tests for Raven Monitor's colour schemes (app.py,
 overlay.py, minimode.py, share.py, tray.py, themes.py).
 
-Five schemes from one table (themes.py): Graphite is the
+Eleven schemes from one table (themes.py): Graphite is the
 default — three depths of near-black grey
 (background #0a0a0b < panel #141416 < card #1e1e21) with a
 single soft-green accent #4ade80 and a lighter green #86efac
@@ -9,11 +9,16 @@ as its second tone, and every group colour the accent itself
 (no colour-coding). Emerald is the green scheme the app
 shipped since v1.4.0. Sky is the original sky-blue-on-slate
 scheme. Violet is purple on near-black. Amber is warm gold on
-charcoal. Every theme is checked the same way: palette order,
-readable contrast (WCAG ratios, not just "lighter than") and
-distinct chart colours — and switching themes via
-apply_theme must move every module's constants together
-(app, overlay, Mini Mode, share card) and back again.
+charcoal. Crimson, Rose, Cyan, Lime and Magenta are the same
+shape as Emerald (accent CPU, red temps, teal GPU, purple
+system, green FPS) with the surfaces tinted to their accent.
+Nord is blue-grey surfaces with a frost-blue accent and, like
+Graphite, no per-group colour-coding. Every theme is checked
+the same way: palette order, readable contrast (WCAG ratios,
+not just "lighter than") and distinct chart colours — and
+switching themes via apply_theme must move every module's
+constants together (app, overlay, Mini Mode, share card) and
+back again.
 Primary buttons carry the accent fill with dark text — white
 on a bright accent is only ~1.9:1 contrast, dark text is
 ~9.9:1 on Emerald. These checks lock that styling in so a
@@ -95,9 +100,53 @@ import raven_monitor.overlay as overlay_mod  # noqa: E402
 import raven_monitor.share as share_mod  # noqa: E402
 import raven_monitor.themes as themes_mod  # noqa: E402
 
-check("five themes exist: Graphite, Emerald, Sky, Violet, Amber",
+check("eleven themes exist: Graphite, Emerald, Sky, Violet,"
+      " Amber, Crimson, Rose, Cyan, Lime, Magenta, Nord",
       themes_mod.theme_names()
-      == ("Graphite", "Emerald", "Sky", "Violet", "Amber"))
+      == ("Graphite", "Emerald", "Sky", "Violet", "Amber",
+          "Crimson", "Rose", "Cyan", "Lime", "Magenta", "Nord"))
+check("all eleven accent colours are distinct",
+      len({theme["accent"] for theme in themes_mod.THEMES.values()})
+      == len(themes_mod.THEMES))
+check("every new theme has all required keys and valid hex"
+      " colours, and get_theme returns it",
+      all(
+          set(themes_mod._REQUIRED_KEYS) <= set(theme)
+          and all(isinstance(theme[key], str)
+                  and len(theme[key]) == 7
+                  and theme[key].startswith("#")
+                  and all(c in "0123456789abcdef"
+                          for c in theme[key][1:].lower())
+                  for key in themes_mod._REQUIRED_KEYS
+                  if key not in ("card_colours", "chart_colours"))
+          and all(isinstance(colour, str)
+                  and len(colour) == 7
+                  and colour.startswith("#")
+                  and all(c in "0123456789abcdef"
+                          for c in colour[1:].lower())
+                  for colours in (theme["card_colours"],
+                                  theme["chart_colours"])
+                  for colour in colours.values())
+          and themes_mod.get_theme(name) is theme
+          for name, theme in themes_mod.THEMES.items()
+          if name in ("Crimson", "Rose", "Cyan", "Lime",
+                      "Magenta", "Nord")))
+check("the new themes carry the documented accents",
+      themes_mod.THEMES["Crimson"]["accent"] == "#ef4444"
+      and themes_mod.THEMES["Rose"]["accent"] == "#f472b6"
+      and themes_mod.THEMES["Cyan"]["accent"] == "#22d3ee"
+      and themes_mod.THEMES["Lime"]["accent"] == "#a3e635"
+      and themes_mod.THEMES["Magenta"]["accent"] == "#e879f9"
+      and themes_mod.THEMES["Nord"]["accent"] == "#88c0d0"
+      and themes_mod.THEMES["Nord"]["bg"] == "#2e3440")
+check("Nord has no group colour-coding: every group colour"
+      " is the one frost-blue accent",
+      all(colour == "#88c0d0"
+          for colour in themes_mod.THEMES["Nord"]["card_colours"].values()))
+check("Magenta is pink-purple, distinct from Violet's"
+      " lavender accent",
+      themes_mod.THEMES["Magenta"]["accent"] !=
+      themes_mod.THEMES["Violet"]["accent"])
 check("Graphite is the default theme",
       themes_mod.DEFAULT_THEME == "Graphite")
 check("every theme validates (shape, order, contrast)",
@@ -207,7 +256,8 @@ check("share card palette is in step with the app",
 
 # -- headless: switching themes moves every module together ---------------
 
-for _name in ("Emerald", "Sky", "Violet", "Amber"):
+for _name in ("Emerald", "Sky", "Violet", "Amber",
+              "Crimson", "Rose", "Cyan", "Lime", "Magenta", "Nord"):
     _resolved = app_mod.apply_theme(_name)
     _theme = themes_mod.THEMES[_name]
     # On Linux the FPS charts are not in CHARTS at all, so the
@@ -271,6 +321,13 @@ if _root is None:
 else:
     _root.geometry("1180x980")
     _app = app_mod.RavenMonitorApp(_root)
+    _root.update()
+    _root.update_idletasks()
+    # The colour checks below assume Graphite (in Sky the CPU
+    # group colour #4da3ff is not the accent #38bdf8), but the
+    # app starts in whatever theme the machine's config.json
+    # says — so normalise to Graphite first, whatever is saved.
+    _app._apply_theme("Graphite")
     _root.update()
     _root.update_idletasks()
 
@@ -347,6 +404,116 @@ else:
           _root.cget("bg") == "#0a0a0b"
           and _app._card_frames["cpu"].cget("bg") == "#1e1e21"
           and str(_app._card_bars["cpu"].cget("bg")) == "#4ade80")
+
+    # Settings dropdowns and number boxes must drive the same
+    # switch: picking a theme in Settings saves it and repaints
+    # the live window (regression: the dropdown callbacks closed
+    # over the loop variable, so every dropdown validated its
+    # pick against the LAST settings entry's choices instead of
+    # its own — the theme pick was silently rejected and the box
+    # snapped back to Graphite, and the opacity box raised
+    # KeyError. The same late binding hit every choice dropdown
+    # and the one number box, so they are covered here too).
+    _saved_theme = _app._settings.get("theme", "Graphite")
+    _saved_window = _app._settings.get("chart_window", "1 minute")
+    _saved_opacity = _app._settings.get("mini_opacity", 90)
+
+    def _find_menu(win, *labels):
+        """The OptionMenu whose menu lists all of ``labels``."""
+        found = []
+
+        def _walk(widget):
+            for child in widget.winfo_children():
+                # An OptionMenu's widget class is "Menubutton".
+                if child.winfo_class() == "Menubutton":
+                    try:
+                        menu = child["menu"]
+                    except tk.TclError:
+                        menu = None
+                    if menu is not None:
+                        names = [menu.entrycget(i, "label")
+                                 for i in range(menu.index("end") + 1)]
+                        if all(label in names for label in labels):
+                            found.append((child, menu))
+                _walk(child)
+
+        _walk(win)
+        return found[0] if found else (None, None)
+
+    _app._show_settings()
+    _root.update()
+    _root.update_idletasks()
+    _win = _app._settings_window
+    _button, _menu = _find_menu(_win, "Graphite", "Sky")
+    check("settings window has a theme dropdown",
+          _button is not None and _menu is not None)
+    _menu.invoke(_menu.index("Sky"))
+    _root.update()
+    _root.update_idletasks()
+    check("picking Sky in Settings saves the theme and repaints",
+          _app._settings.get("theme") == "Sky"
+          and app_mod.THEME_NAME == "Sky"
+          and _root.cget("bg") == "#0e1319")
+    # A theme switch reopens the Settings window in the new
+    # scheme (deferred with after(0)); the reopened window is
+    # the one to use for the next picks.
+    _win = _app._settings_window
+    _button, _menu = _find_menu(_win, "1 minute", "5 minutes")
+    check("settings window has a chart-window dropdown",
+          _button is not None and _menu is not None)
+    _menu.invoke(_menu.index("5 minutes"))
+    _root.update()
+    _root.update_idletasks()
+    check("picking 5 minutes in Settings saves the chart window",
+          _app._settings.get("chart_window") == "5 minutes")
+    # Mini Mode opacity is the only number box in Settings.
+    # The window must be mapped for focus events to dispatch
+    # (the root is withdrawn for the rest of this file), so
+    # deiconify it for this step.
+    _root.deiconify()
+    _root.update()
+    _root.update_idletasks()
+    _entry = None
+
+    def _find_entry(widget):
+        global _entry
+        for child in widget.winfo_children():
+            if child.winfo_class() == "Entry":
+                _entry = child
+            _find_entry(child)
+
+    _find_entry(_app._settings_window)
+    check("settings window has the opacity number box",
+          _entry is not None)
+    _entry.focus_set()
+    _entry.delete(0, "end")
+    _entry.insert(0, "80")
+    _root.focus_set()
+    _root.update()
+    _root.update_idletasks()
+    check("typing 80 in the opacity box saves it",
+          _app._settings.get("mini_opacity") == 80)
+    # Leave the settings as they were found.
+    _button, _menu = _find_menu(_win, "Graphite", "Sky")
+    _menu.invoke(_menu.index(_saved_theme))
+    _root.update()
+    _root.update_idletasks()
+    _button, _menu = _find_menu(_app._settings_window,
+                                "1 minute", "5 minutes")
+    _menu.invoke(_menu.index(_saved_window))
+    _root.update()
+    _root.update_idletasks()
+    _find_entry(_app._settings_window)
+    _entry.focus_set()
+    _entry.delete(0, "end")
+    _entry.insert(0, str(_saved_opacity))
+    _root.focus_set()
+    _root.update()
+    _root.update_idletasks()
+    check("settings restored to their previous values",
+          _app._settings.get("theme") == _saved_theme
+          and _app._settings.get("chart_window") == _saved_window
+          and _app._settings.get("mini_opacity") == _saved_opacity)
     _root.destroy()
 
 print(f"\n{PASSED} checks passed, {SKIPPED} skipped, 0 failed.")

@@ -142,7 +142,10 @@ from .paths import project_root
 # Settings applies instantly with no restart. Graphite is the
 # default; Emerald is the green scheme the app shipped since
 # v1.4.0; Sky is the original sky-blue scheme; Violet is
-# purple on near-black; Amber is warm gold on charcoal.
+# purple on near-black; Amber is warm gold on charcoal;
+# Crimson is red, Rose is pink, Cyan is cyan, Lime is lime,
+# Magenta is pink-purple, and Nord is blue-grey with a
+# frost-blue accent.
 #
 # Primary buttons carry the accent fill with DARK text (the
 # background colour): white text on a bright accent is only
@@ -2041,8 +2044,8 @@ class RavenMonitorApp:
                         key, entry["default"])))
                     menu = tk.OptionMenu(
                         row, var, *entry["choices"],
-                        command=lambda _v, k=key, v=var: _on_choice(
-                            k, v, entry["choices"]))
+                        command=lambda _v, k=key, v=var,
+                        c=entry["choices"]: _on_choice(k, v, c))
                     menu.configure(bg=BG, fg=TEXT,
                                    activebackground=PANEL_BORDER,
                                    highlightthickness=0)
@@ -2063,14 +2066,14 @@ class RavenMonitorApp:
                              bg=PANEL, fg=MUTED).pack(side="left")
                     box.bind(
                         "<FocusOut>",
-                        lambda _e, k=key, v=var, b=box: _on_int(
-                            k, v, b, entry["default"], entry["min"],
-                            entry["max"]))
+                        lambda _e, k=key, v=var, b=box,
+                        d=entry["default"], mn=entry["min"],
+                        mx=entry["max"]: _on_int(k, v, b, d, mn, mx))
                     box.bind(
                         "<Return>",
-                        lambda _e, k=key, v=var, b=box: _on_int(
-                            k, v, b, entry["default"], entry["min"],
-                            entry["max"]))
+                        lambda _e, k=key, v=var, b=box,
+                        d=entry["default"], mn=entry["min"],
+                        mx=entry["max"]: _on_int(k, v, b, d, mn, mx))
                 tk.Label(frame, text=entry["description"],
                          font=SUBTITLE_FONT, bg=PANEL, fg=MUTED,
                          wraplength=560, justify="left").pack(
